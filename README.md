@@ -12,7 +12,7 @@ Deploy anywhere with Docker.
 
 - **Four study modes**
   - **Recall** — see front → reveal back → rate Again / Hard / Good / Easy
-  - **Multiple Choice** — LLM-generated distractors with per-option explanations (see [llm-cluster-mc.md](references/llm-cluster-mc.md))
+  - **Multiple Choice** — from the question bank, which is made from the cards; no LLM needed
   - **Notes (Session)** — generate a fresh quiz from pasted goal + notes, no deck required (see [session-mode.md](references/session-mode.md))
   - **Socratic Tutor** — live 1-on-1 Socratic tutoring through Mission Control's `socrates` agent with a live skill map, skill command buttons, and explicit confirmation before applying Anki ratings or adding new cards
 - **Automatic Anki scheduling** — quiz results reschedule cards via AnkiConnect (`setDueDate` + ease adjustment)
@@ -36,7 +36,7 @@ Deploy anywhere with Docker.
 git clone https://github.com/M4G1C14N5/anki-quizzer.git
 cd anki-quizzer
 cp .env.template .env
-# Edit .env — set ANKI_URL (and LLM_* if using session/cluster MC)
+# Edit .env — set ANKI_URL (LLM_* is optional)
 
 npm install
 node server.js
@@ -75,10 +75,9 @@ Quick reference:
 | `PORT`     | yes      | HTTP port (default `4318`)               |
 | `ANKI_URL` | yes      | AnkiConnect endpoint                     |
 | `DATA_DIR`  | no       | History storage (default `./data`)       |
-| `LLM_API_KEY` | for session/cluster MC | OpenAI-compatible API key      |
+| `LLM_API_KEY` | for notes-to-quiz | OpenAI-compatible API key      |
 | `LLM_BASE_URL` | optional            | Default `https://api.minimax.io/v1`     |
 | `LLM_MODEL` | optional | Default `MiniMax-M3`                     |
-| `LLM_CACHE_DIR` | optional          | Cluster cache dir (default `./data/llm-cache`) |
 | `LLM_TIMEOUT_MS` | optional         | Default `30000` (use `90000` for reasoning models) |
 | `ANKI_TIMEOUT_MS` | optional        | Default `8000`; how long to wait for AnkiConnect before a clear 503 |
 | `MC_API_URL` | for Socratic Tutor | Mission Control API base URL (server-side proxy only) |
@@ -106,9 +105,14 @@ Quick reference:
 | GET    | `/api/cards/:id`              | One card and the cards linked to it by shared tags         |
 | GET    | `/api/topics?deck=`           | Tags, the decks they connect, and how specific they are    |
 | POST   | `/api/quiz`            | Start a quiz → returns N cards             |
+| POST   | `/api/quizzes`                | New mixed quiz: `{deck?, tag?, count, types?, connected?}`  |
+| GET    | `/api/quizzes/:id`            | The quiz and the answers given so far                      |
+| POST   | `/api/quizzes/:id/questions/:position/answer` | `{choice}`, or for short answers `{text}` then `{correct}` |
+| POST   | `/api/quizzes/:id/finish`     | Score, weakest topics, suggested Anki ratings (not written) |
+| GET    | `/api/questions/stats`        | What is in the question bank                               |
+| POST   | `/api/questions/enrich`       | Optional: `{limit}` LLM questions that connect two decks   |
 | POST   | `/api/finish`          | Submit answers, reschedule in Anki         |
 | POST   | `/api/session-quiz`    | Generate MC quiz from session summary + memory — see [session-mode.md](references/session-mode.md) |
-| POST   | `/api/llm-cache/clear` | Wipe on-disk cluster cache                 |
 | GET    | `/api/last-results`    | Last quiz summary                          |
 | GET    | `/api/history`         | Full quiz history (JSONL)                  |
 
@@ -120,7 +124,7 @@ Quick reference:
 // mode: "recall" (default) | "mc"
 ```
 
-See [llm-cluster-mc.md](references/llm-cluster-mc.md) for how `mode: "mc"` works in v2.
+See [docs/DESIGN.md](docs/DESIGN.md) for how questions are made and chosen.
 
 ### `POST /api/finish`
 
@@ -170,10 +174,13 @@ anki-quizzer/
 │   ├── anki.js            # AnkiConnect client
 │   ├── db.js              # SQLite and migrations
 │   ├── cards.js           # Card copy, sync, links between cards
+│   ├── quizzes.js         # Choosing questions, answering, scoring
+│   ├── questions/         # Card kinds, generator, bank, command check, LLM extras
 │   ├── text.js            # Card HTML to text
 │   ├── llm.js             # OpenAI-compatible LLM client (timeout, retry, strip thinking blocks)
-│   ├── cluster-cache.js   # On-disk cluster cache (sha256-keyed)
-│   └── prompts.js         # SESSION_PROMPT + CLUSTER_PROMPT templates
+│   └── prompts.js         # Prompt for notes-to-quiz
+├── routes/quizzes.js      # Quiz and question bank routes
+├── docs/                  # Design and decisions
 ├── public/
 │   ├── index.html         # 3-screen SPA
 │   ├── styles.css         # Dark theme
@@ -181,7 +188,6 @@ anki-quizzer/
 ├── references/
 │   ├── env-setup.md       # ANKI_URL topologies + LLM env vars
 │   ├── session-mode.md    # POST /api/session-quiz deep dive
-│   └── llm-cluster-mc.md  # v2 cluster MC pipeline + cache behavior
 ├── Dockerfile             # Production container
 ├── .env.template          # Env var template
 └── README.md              # This file
@@ -194,5 +200,5 @@ anki-quizzer/
 1. **Cross-network AnkiConnect** — if Anki and the quizzer are on different Docker networks, use the Anki container's host-published port (e.g. `http://192.168.1.x:8764`) instead of the container hostname. See [env-setup.md](references/env-setup.md).
 2. **Sub-minute scheduling** — AnkiConnect only supports day-granularity for `setDueDate`. "Again" and "Hard" use `days: "0"` which marks cards due immediately.
 3. **Cloudflare SSL** — if self-hosting behind Cloudflare, set SSL/TLS mode to "Full" or add an origin SSL certificate for the subdomain.
-4. **Reasoning-model latency** — cluster MC's first call on a reasoning model (MiniMax-M3) takes ~30–45s. Default `LLM_TIMEOUT_MS=30000` is too tight; bump to `90000`.
+4. **Reasoning-model latency** — notes-to-quiz on a reasoning model (MiniMax-M3) takes ~30–45s. Default `LLM_TIMEOUT_MS=30000` is too tight; bump to `90000`.
 5. **Reasoning-model JSON parsing** — reasoning models emit `<think>...</think>` blocks even with `response_format=json_object`. `lib/llm.js` strips them before parsing; if you swap providers and this regresses, check that strip first.

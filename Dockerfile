@@ -9,6 +9,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 # App source
 COPY server.js ./
 COPY lib ./lib
+COPY routes ./routes
 COPY public ./public
 
 ENV PORT=4318 \

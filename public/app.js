@@ -618,11 +618,7 @@ async function startQuiz() {
   state.mcPicked = null;
 
   $('start-btn').disabled = true;
-  if (state.mode === 'mc') {
-    showLoading('Generating multiple-choice questions...', 'Cold cache may take up to 90 seconds.');
-  } else {
-    showLoading('Loading cards...');
-  }
+  showLoading(state.mode === 'mc' ? 'Loading questions...' : 'Loading cards...');
 
   try {
     const data = await api('/api/quiz', {
