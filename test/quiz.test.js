@@ -26,25 +26,13 @@ const postQuiz = (base, body) => fetch(`${base}/api/quiz`, {
   signal: AbortSignal.timeout(5000),
 });
 
-describe('/api/quiz, as the current UI calls it', () => {
+describe('/api/quiz, cards to go through from memory', () => {
   let fake; let app;
   before(async () => { fake = await startFakeAnki(); app = await startApp({ ANKI_URL: fake.url }); });
   after(async () => { await app.stop(); await fake.close(); });
 
-  it('mc: returns the cards it has when the deck is smaller than the count', async () => {
-    const { cards } = await (await postQuiz(app.base, { deck: 'Git', count: 10, mode: 'mc' })).json();
-    assert.equal(cards.length, 4);
-    for (const c of cards) {
-      assert.equal(c.deckName, 'Git');
-      assert.equal(c.options.filter((o) => o.isCorrect).length, 1);
-      assert.ok(c.options.length >= 3 && c.options.every((o) => o.label && o.text));
-    }
-    assert.ok(cards.every((c) => c.back === c.options.find((o) => o.isCorrect).text), 'the answer shown is the right option');
-    assert.ok(cards.some((c) => c.front.includes('```\ngit ')), 'commands are shown as code');
-  });
-
-  it('recall: returns cards as written, with their tags', async () => {
-    const { cards } = await (await postQuiz(app.base, { deck: 'All', count: 50, mode: 'recall' })).json();
+  it('returns cards as written, with their tags', async () => {
+    const { cards } = await (await postQuiz(app.base, { deck: 'All', count: 50 })).json();
     assert.equal(cards.length, fake.cards.length);
     const card = cards.find((c) => c.front.startsWith("What's the difference between CMD"));
     assert.ok(card.back.includes('docker run <image> other_cmd'));
@@ -52,7 +40,7 @@ describe('/api/quiz, as the current UI calls it', () => {
   });
 
   it('says so when there is nothing in the deck', async () => {
-    const res = await (await postQuiz(app.base, { deck: 'Nope', count: 5, mode: 'mc' })).json();
+    const res = await (await postQuiz(app.base, { deck: 'Nope', count: 5 })).json();
     assert.deepEqual(res.cards, []);
     assert.match(res.message, /No cards found/);
   });
@@ -93,7 +81,7 @@ describe('dead AnkiConnect', () => {
       assert.equal(res.status, 503);
       assert.match((await res.json()).error, /Anki is not responding/);
     }
-    const res = await postQuiz(app.base, { deck: 'Small', count: 5, mode: 'recall' });
+    const res = await postQuiz(app.base, { deck: 'Small', count: 5 });
     assert.equal(res.status, 503);
   });
 

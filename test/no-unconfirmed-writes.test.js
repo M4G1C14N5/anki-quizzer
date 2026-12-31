@@ -16,22 +16,25 @@ describe('no Anki write before Confirm', () => {
   afterEach(async () => { await app.stop(); await fake.close(); });
 
   // Every way to end a quiz. Each returns the review to confirm (null if there is nothing to rate).
-  const legacy = (mode) => async () => {
-    const { cards } = (await app.post('/api/quiz', { deck: 'Git', count: 4, mode })).body;
-    const results = cards.map((c, i) => (mode === 'mc' ? { id: c.id, correct: i > 0 } : { id: c.id, rating: i > 0 ? 'easy' : 'again' }));
-    return (await app.post('/api/finish', { deck: 'Git', mode, count: 4, results })).body.review;
+  const cards = async () => {
+    const { cards: list } = (await app.post('/api/quiz', { deck: 'Git', count: 4 })).body;
+    const results = list.map((c, i) => ({ id: c.id, rating: i > 0 ? 'easy' : 'again' }));
+    return (await app.post('/api/finish', { deck: 'Git', count: 4, results })).body.review;
+  };
+  const quiz = (types) => async () => {
+    const { body } = await app.post('/api/quizzes', { deck: 'Git', count: 4, connected: false, types });
+    for (const q of body.questions) {
+      const answer = { mc: { choice: 'A' }, tf: { choice: 'true' }, short: { text: 'x', correct: true } }[q.type];
+      assert.equal((await app.post(`/api/quizzes/${body.id}/questions/${q.position}/answer`, answer)).status, 200);
+    }
+    return (await app.post(`/api/quizzes/${body.id}/finish`)).body.review;
   };
   const PATHS = {
-    recall: legacy('recall'),
-    'multiple choice': legacy('mc'),
-    'mixed quiz': async () => {
-      const { body: quiz } = await app.post('/api/quizzes', { deck: 'Git', count: 4, connected: false });
-      for (const q of quiz.questions) {
-        const answer = { mc: { choice: 'A' }, tf: { choice: 'true' }, short: { text: 'x', correct: true } }[q.type];
-        assert.equal((await app.post(`/api/quizzes/${quiz.id}/questions/${q.position}/answer`, answer)).status, 200);
-      }
-      return (await app.post(`/api/quizzes/${quiz.id}/finish`)).body.review;
-    },
+    cards,
+    'mixed quiz': quiz(),
+    'multiple choice': quiz(['mc']),
+    'true or false': quiz(['tf']),
+    'short answer': quiz(['short']),
   };
 
   for (const [name, finish] of Object.entries(PATHS)) {
@@ -52,14 +55,15 @@ describe('no Anki write before Confirm', () => {
     });
   }
 
-  it('a notes quiz has nothing to confirm', async () => {
-    const { body } = await app.post('/api/finish', { mode: 'mc', sessionType: 'cluster', results: [{ id: 'session-0', correct: true, sessionType: 'cluster' }] });
-    assert.equal(body.review, null);
+  it('refuses results that are not card ratings', async () => {
+    for (const results of [[], [{ id: 'session-0', rating: 'good' }], [{ id: 1008, correct: true }]]) {
+      assert.equal((await app.post('/api/finish', { results })).status, 400);
+    }
     assert.deepEqual(fake.writes(), []);
   });
 
   it('refuses a confirmation that does not match the review', async () => {
-    const review = await PATHS.recall();
+    const review = await PATHS.cards();
     const confirm = (ratings) => app.post(`/api/reviews/${review.id}/confirm`, ratings && { ratings });
     assert.equal((await confirm()).status, 400);
     assert.equal((await confirm([])).status, 400);
@@ -70,7 +74,7 @@ describe('no Anki write before Confirm', () => {
   });
 
   it('can be confirmed again after Anki was down', async () => {
-    const review = await PATHS.recall();
+    const review = await PATHS.cards();
     fake.down = true;
     assert.equal((await app.post(`/api/reviews/${review.id}/confirm`, { ratings: review.ratings })).status, 503);
     fake.down = false;
@@ -84,13 +88,13 @@ describe('no Anki write before Confirm', () => {
     git.forEach((c, i) => { c.due = i === 0; });
     Object.assign(git[3], { reps: 0, interval: 0 }); // a new card
     const results = [['good', 0], ['good', 1], ['again', 2], ['easy', 3]].map(([rating, i]) => ({ id: git[i].id, rating }));
-    await app.post('/api/quiz', { deck: 'Git', count: 4, mode: 'recall' });
-    const { review } = (await app.post('/api/finish', { mode: 'recall', results })).body;
+    await app.post('/api/quiz', { deck: 'Git', count: 4 });
+    const { review } = (await app.post('/api/finish', { results })).body;
     assert.deepEqual(review.ratings.map((r) => r.early), [false, true, false, false]);
   });
 
   it('leaves suspended and deleted cards alone, and says when the others come back', async () => {
-    const review = await PATHS.recall();
+    const review = await PATHS.cards();
     const [suspended, deleted, ok] = review.ratings.map((r) => r.cardId);
     fake.cards.find((c) => c.id === suspended).suspended = true;
     fake.cards = fake.cards.filter((c) => c.id !== deleted);

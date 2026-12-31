@@ -15,8 +15,8 @@
 //   GET  /api/cards/:id           -> { card, links } (links = cards sharing tags)
 //   GET  /api/topics?deck=        -> tags, the decks they connect and their weight
 //   POST /api/quizzes ...         -> mixed quizzes from the question bank, see routes/quizzes.js
-//   POST /api/quiz {deck, count, mode: "recall"|"mc"} -> cards for the current UI
-//   POST /api/finish {deck, count, mode, sessionType?, results:[...], quiz?:[...], goal?, notes?}
+//   POST /api/quiz {deck, count} -> cards to go through from memory
+//   POST /api/finish {deck, count, results:[{id, rating}], quiz?:[...]}
 //        -> saves to history, returns { saved, review } with the ratings to confirm. Never writes to Anki.
 //   POST /api/reviews/:id/confirm {ratings:[{cardId, rating}]} -> writes the confirmed ratings to Anki
 //   GET  /api/last-results        -> last quiz summary
@@ -34,7 +34,6 @@ const { createAnkiWriter, RATINGS } = require('./lib/anki-writer');
 const cardStore = require('./lib/cards');
 const { openDb } = require('./lib/db');
 const { refreshBank } = require('./lib/questions/bank');
-const { createQuiz, getAnswers } = require('./lib/quizzes');
 const { createReview, confirmReview, isEarly } = require('./lib/reviews');
 const { quizRoutes } = require('./routes/quizzes');
 const { stripHtml } = require('./lib/text');
@@ -97,17 +96,6 @@ async function fetchCardsByIds(cardIds) {
     });
   }
   return out;
-}
-
-// Cluster/session-mode results carry synthetic IDs like "session-0" (set in
-// public/app.js startQuiz()). They have no Anki cardId, so skip scheduling
-// for them — but they still count toward score / byRating in the history
-// entry below. Also catch results tagged `sessionType: "cluster"` defensively,
-// in case the front-end ever sets the flag without the `session-` prefix.
-function isSyntheticResult(r) {
-  if (!r) return false;
-  if (r.sessionType === 'cluster') return true;
-  return typeof r.id === 'string' && r.id.startsWith('session-');
 }
 
 function shuffleInPlace(arr) {
@@ -640,142 +628,56 @@ app.post('/api/tutor/:taskId/skip', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-app.use(quizRoutes({ db, cardSync }));
+app.use(quizRoutes({ db, cardSync, saveHistory }));
 
 // Used by the current UI. Multiple choice comes from the question bank.
+// Cards to go through from memory. Quizzes with questions are in routes/quizzes.js.
 app.post('/api/quiz', async (req, res, next) => {
   try {
     const deck = (req.body && req.body.deck) || 'All';
     const count = Math.max(1, Math.min(50, parseInt(req.body && req.body.count, 10) || 10));
-    const mode = (req.body && req.body.mode) === 'mc' ? 'mc' : 'recall';
-
     await cardSync.ensureFresh();
     const inDeck = cardStore.listCards(db, { deck: queryText(deck) });
-    if (!inDeck.length) {
-      return res.json({ deck, count, mode, cards: [], message: 'No cards found in this deck.' });
-    }
-    const toCard = (c) => ({
+    if (!inDeck.length) return res.json({ deck, count, cards: [], message: 'No cards found in this deck.' });
+    const cards = shuffleInPlace(inDeck).slice(0, count).map((c) => ({
       id: c.id, front: c.front, back: c.back, tags: c.tags, interval: c.interval, ease: c.factor, deckName: c.deck,
-    });
-    if (mode === 'recall') {
-      return res.json({ deck, count, mode, cards: shuffleInPlace(inDeck).slice(0, count).map(toCard) });
-    }
-
-    const quiz = createQuiz(db, { deck, count, types: ['mc'], connected: false });
-    const byId = new Map(inDeck.map((c) => [c.id, c]));
-    const cards = getAnswers(db, quiz.id).map((q) => ({
-      ...toCard(byId.get(q.cardId)),
-      ...(q.skill === 'concept' ? {} : { back: q.answer }),
-      front: q.code ? `${q.prompt}\n\`\`\`\n${q.code}\n\`\`\`` : q.prompt,
-      options: q.options.map((o) => ({
-        label: o.key,
-        text: o.text,
-        isCorrect: o.correct,
-        explanation: o.explanation || (o.correct ? q.explanation || 'Correct.' : undefined),
-      })),
     }));
-    res.json({ deck, count, mode, cards });
-  } catch (e) {
-    if (e.status === 404) return res.json({ deck: req.body.deck, mode: 'mc', cards: [], message: e.message });
-    next(e);
-  }
+    res.json({ deck, count, cards });
+  } catch (e) { next(e); }
 });
+
+async function saveHistory(entry) {
+  await fsp.writeFile(LAST_RESULTS, JSON.stringify(entry, null, 2));
+  await fsp.appendFile(HISTORY, JSON.stringify(entry) + '\n');
+}
 
 app.post('/api/finish', async (req, res, next) => {
   try {
-    const body = req.body || {};
-    const { deck, count, mode, results, quiz, sessionType } = body;
-    // Field names: goal + notes. Accept the legacy `summary`/`memory`
-    // aliases as a fallback so older clients keep working while we migrate.
-    let goal = (body.goal != null ? String(body.goal) : '');
-    let notes = (body.notes != null ? String(body.notes) : '');
-    if (!goal && body.summary != null) {
-      console.warn('[finish] legacy field "summary" used; pass "goal" instead');
-      goal = String(body.summary);
-    }
-    if (!notes && body.memory != null) {
-      console.warn('[finish] legacy field "memory" used; pass "notes" instead');
-      notes = String(body.memory);
-    }
+    const { deck, count, results, quiz } = req.body || {};
     if (!Array.isArray(results) || !results.length) {
       return res.status(400).json({ error: 'results must be a non-empty array' });
     }
+    const valid = (r) => r && Number.isSafeInteger(Number(r.id)) && RATINGS.includes(r.rating);
+    if (!results.every(valid)) return res.status(400).json({ error: `Each result needs a card id and a rating: ${RATINGS.join(', ')}.` });
 
-    // Determine session type: explicit flag, OR heuristic from results
-    // (any synthetic ID like "session-0" or sessionType:'cluster' on a result).
-    const effectiveSessionType = (() => {
-      if (sessionType === 'cluster') return 'cluster';
-      if (sessionType === 'daily') return 'daily';
-      if (results.some((r) => isSyntheticResult(r))) return 'cluster';
-      return 'daily';
-    })();
-
-    let skipped = 0;
-
-    function ratingForResult(r) {
-      if (mode === 'mc') {
-        if (typeof r.correct === 'boolean') return r.correct ? 'good' : 'again';
-        return null;
-      }
-      const rating = String(r.rating || '').toLowerCase();
-      return RATINGS.includes(rating) ? rating : null;
-    }
-
-    // Notes sessions have made-up ids and no card in Anki, so there is nothing to rate.
-    const ratings = [];
-    for (const r of results) {
-      const rating = ratingForResult(r);
-      if (!rating) continue;
-      if (isSyntheticResult(r) || !Number.isSafeInteger(Number(r.id))) skipped++;
-      else ratings.push({ cardId: Number(r.id), rating });
-    }
     // Nothing is written to Anki here: this only stores the ratings to confirm.
-    const review = createReview(db, { ratings });
-
+    const review = createReview(db, { ratings: results.map((r) => ({ cardId: Number(r.id), rating: r.rating })) });
+    const byRating = {};
+    for (const { rating } of results) byRating[rating] = (byRating[rating] || 0) + 1;
     const summary = {
       finishedAt: new Date().toISOString(),
       deck: deck || 'All',
-      mode: mode === 'mc' ? 'mc' : 'recall',
-      // 'daily' = Anki deck quiz; 'cluster' = LLM-generated session quiz
-      // from goal+notes. Cluster sessions never hit AnkiConnect.
-      sessionType: effectiveSessionType,
-      // For cluster sessions, the original goal/notes are persisted so the
-      // history view can show the prompt that generated the quiz.
-      goal: effectiveSessionType === 'cluster' ? goal : null,
-      notes: effectiveSessionType === 'cluster' ? notes : null,
+      mode: 'recall',
+      sessionType: 'daily',
       requested: count || results.length,
       answered: results.length,
-      byRating: results.reduce((acc, r) => {
-        const k = mode === 'mc'
-          ? (r.correct ? 'correct' : 'incorrect')
-          : String(r.rating || 'unknown').toLowerCase();
-        acc[k] = (acc[k] || 0) + 1;
-        return acc;
-      }, {}),
-      score: Math.round(
-        (results.filter((r) => mode === 'mc'
-          ? r.correct === true
-          : ['good', 'easy'].includes(String(r.rating).toLowerCase())
-        ).length /
-          results.length) *
-          100,
-      ),
-      reviewId: review ? review.id : null,
-      skipped,
-      skippedReason: skipped
-        ? 'cluster/synthetic session IDs (no real Anki cardId)'
-        : null,
-      // Persist the full quiz payload (questions, options, cluster background)
-      // so the history view can replay the quiz without re-fetching from Anki.
-      // For cluster sessions this is the LLM-generated quiz; for daily sessions
-      // it's the Anki deck cards as shown.
-      quiz: Array.isArray(quiz) ? quiz : null,
+      byRating,
+      score: Math.round((((byRating.good || 0) + (byRating.easy || 0)) / results.length) * 100),
+      reviewId: review.id,
+      quiz: Array.isArray(quiz) ? quiz : null, // the cards as shown, for the history view
       results,
     };
-
-    await fsp.writeFile(LAST_RESULTS, JSON.stringify(summary, null, 2));
-    await fsp.appendFile(HISTORY, JSON.stringify(summary) + '\n');
-
+    await saveHistory(summary);
     res.json({ saved: true, review, summary });
   } catch (e) { next(e); }
 });

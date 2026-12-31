@@ -33,9 +33,17 @@
 
   <div class="header-center">
     <nav class="header-nav" id="header-nav-pills" aria-label="Primary navigation">
-      <button type="button" class="nav-pill active" data-nav="setup">
+      <button type="button" class="nav-pill active" data-nav="cards">
         <span class="pill-indicator" aria-hidden="true"></span>
-        <span>New Quiz</span>
+        <span>Cards</span>
+      </button>
+      <button type="button" class="nav-pill" data-nav="quiz">
+        <span class="pill-indicator" aria-hidden="true"></span>
+        <span>Quiz</span>
+      </button>
+      <button type="button" class="nav-pill" data-nav="tutor">
+        <span class="pill-indicator" aria-hidden="true"></span>
+        <span>Tutor</span>
       </button>
       <button type="button" class="nav-pill" data-nav="history">
         <span class="pill-indicator" aria-hidden="true"></span>
@@ -78,7 +86,9 @@
 
 <!-- Mobile Navigation Drawer -->
 <div id="mobile-nav-drawer" class="mobile-nav-drawer hidden" role="dialog" aria-label="Navigation menu">
-  <button type="button" class="mobile-nav-item active" data-nav="setup">New Quiz</button>
+  <button type="button" class="mobile-nav-item active" data-nav="cards">Cards</button>
+  <button type="button" class="mobile-nav-item" data-nav="quiz">Quiz</button>
+  <button type="button" class="mobile-nav-item" data-nav="tutor">Tutor</button>
   <button type="button" class="mobile-nav-item" data-nav="history">History</button>
 </div>
 
@@ -136,47 +146,11 @@
       <!-- Column 2: Choose Study Mode & Configure -->
       <div class="panel col-config">
         <div class="panel-head">
-          <h2 class="panel-title">CHOOSE STUDY MODE</h2>
+          <h2 class="panel-title" id="config-title">Cards</h2>
           <button type="button" class="mobile-deck-chip" id="mobile-deck-chip" aria-label="Change selected deck">
             <span class="muted">Deck:</span>
             <strong id="mobile-deck-chip-name">All decks</strong>
           </button>
-        </div>
-
-        <div class="mode-selector-grid" role="radiogroup" aria-label="Study mode">
-          <label class="session-option">
-            <input type="radio" name="session-type" value="daily" checked>
-            <span class="mode-tile">
-              <span class="mode-icon" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="4" y="4" width="13" height="16" rx="2.5"></rect>
-                  <path d="M8 2h10a2 2 0 0 1 2 2v13"></path>
-                </svg>
-              </span>
-              <span class="mode-tile-text">
-                <strong>Flash Cards</strong>
-                <span class="mode-tile-desc">Recall / Multiple Choice · Quick drill &amp; SRS scheduling</span>
-              </span>
-            </span>
-          </label>
-
-          <label class="session-option session-option-wide">
-            <input type="radio" name="session-type" value="tutor">
-            <span class="mode-tile mode-tile-wide">
-              <span class="mode-icon" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-                  <circle cx="9" cy="7" r="4"></circle>
-                  <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-                  <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                </svg>
-              </span>
-              <span class="mode-tile-text">
-                <strong>Socratic Tutor</strong>
-                <span class="mode-tile-desc">Live 1-on-1 AI Drill · Dialogue to mastery level · Skill map tracking</span>
-              </span>
-            </span>
-          </label>
         </div>
 
         <!-- Flash Cards Configuration -->
@@ -191,29 +165,48 @@
             </div>
           </div>
 
-          <div class="param-group">
-            <span class="field-eyebrow">QUIZ MODE</span>
-            <div class="segmented-grid">
-              <label class="seg-option">
-                <input type="radio" name="quiz-mode" value="recall" checked>
-                <span class="seg-card">
-                  <strong>Recall</strong>
-                  <span>Answer from memory, then reveal and rate 1-4</span>
-                </span>
-              </label>
-              <label class="seg-option">
-                <input type="radio" name="quiz-mode" value="mc">
-                <span class="seg-card">
-                  <strong>Multiple Choice</strong>
-                  <span>Pick A / B / C / D with instant explanations</span>
-                </span>
-              </label>
-            </div>
+          <div class="config-cta" id="quiz-start-actions">
+            <button type="button" id="start-btn" class="btn-primary w-full" disabled>Start cards</button>
+          </div>
+        </div>
+
+        <!-- Quiz Configuration -->
+        <div id="quiz-options" class="config-box hidden">
+          <div id="quiz-resume" class="tutor-banner info hidden" role="status">
+            <span id="quiz-resume-text"></span>
+            <button type="button" id="quiz-resume-btn" class="btn-secondary btn-sm">Resume</button>
           </div>
 
-          <div class="config-cta" id="quiz-start-actions">
-            <button type="button" id="start-btn" class="btn-primary w-full" disabled>Launch Flash Cards &rarr;</button>
+          <div class="param-group">
+            <label for="quiz-topic" class="field-eyebrow">Topic</label>
+            <select id="quiz-topic" class="styled-select"><option value="">All topics</option></select>
           </div>
+
+          <fieldset class="param-group plain-fieldset">
+            <legend class="field-eyebrow">Question types</legend>
+            <div class="type-grid">
+              <label class="check-row"><input type="checkbox" name="question-type" value="mc" checked><span>Multiple choice</span></label>
+              <label class="check-row"><input type="checkbox" name="question-type" value="tf" checked><span>True or false</span></label>
+              <label class="check-row"><input type="checkbox" name="question-type" value="short" checked><span>Short answer</span></label>
+            </div>
+            <p id="quiz-type-hint" class="muted small hidden">Pick at least one type.</p>
+          </fieldset>
+
+          <div class="param-group">
+            <div class="param-label-row">
+              <label for="quiz-count" class="field-eyebrow">Questions</label>
+              <output class="count-readout" id="quiz-count-value" for="quiz-count">10</output>
+            </div>
+            <input type="range" id="quiz-count" min="3" max="30" value="10">
+          </div>
+
+          <label class="check-row" id="quiz-connected-row">
+            <input type="checkbox" id="quiz-connected" checked>
+            <span>Mix in linked cards from other decks</span>
+          </label>
+
+          <div id="quiz-start-error" class="tutor-banner bad hidden" role="alert"></div>
+          <div class="config-cta"><button type="button" id="quiz-start-btn" class="btn-primary w-full">Start quiz</button></div>
         </div>
 
         <!-- Socratic Tutor Configuration -->
@@ -358,7 +351,7 @@
       <aside class="fc-left">
         <div class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">CURRENT DRILL</h2>
+            <h2 class="panel-title">CURRENT CARDS</h2>
           </div>
           <div class="drill-title" id="fc-drill-title">Deck (Recall Mode)</div>
 
@@ -392,11 +385,6 @@
             <div class="hotkey-row"><kbd>3</kbd> <span>&rarr; Good</span> <span class="hotkey-sep">|</span> <kbd>4</kbd> <span>&rarr; Easy</span></div>
             <div class="hotkey-row"><kbd>Esc</kbd> <span>&rarr; End Drill</span></div>
           </div>
-          <div id="hotkeys-mc" class="hotkeys-list hidden">
-            <div class="hotkey-row"><kbd>A</kbd>-<kbd>D</kbd> <span>&rarr; Pick Option</span></div>
-            <div class="hotkey-row"><kbd>Space</kbd> / <kbd>Enter</kbd> <span>&rarr; Next Card</span></div>
-            <div class="hotkey-row"><kbd>Esc</kbd> <span>&rarr; End Drill</span></div>
-          </div>
         </div>
       </aside>
 
@@ -412,8 +400,6 @@
         </div>
 
         <article class="panel fc-card-shell">
-          <div class="concept-label hidden" id="concept-label"></div>
-
           <div class="fc-section fc-question-box">
             <span class="field-eyebrow">QUESTION</span>
             <div class="card-side front" id="card-front"></div>
@@ -424,13 +410,6 @@
             <div class="card-side back" id="card-back"></div>
           </div>
 
-          <div class="mc-options hidden" id="mc-options"></div>
-          <div class="mc-feedback hidden" id="mc-feedback"></div>
-          <div class="mc-explanations hidden" id="mc-explanations"></div>
-
-          <div class="actions hidden" id="mc-next-actions">
-            <button id="mc-next-btn" class="btn-primary" type="button">Next Card &rarr;</button>
-          </div>
         </article>
 
         <!-- Reveal prompt (before answer shown in recall mode) -->
@@ -440,7 +419,7 @@
 
         <!-- Rating drawer (after answer revealed in recall mode) -->
         <div class="panel fc-rate-shell hidden" id="rate-actions">
-          <div class="field-eyebrow">RATE YOUR RECALL TO RESCHEDULE IN ANKI:</div>
+          <div class="field-eyebrow">How well did you know it?</div>
           <div class="rating-grid">
             <button type="button" class="rate-btn again" data-rating="again">
               <span class="rate-top">1 &middot; Again</span>
@@ -497,6 +476,28 @@
           <div class="pace-footer muted small" id="fc-pace-line">Answer cards to see session pace.</div>
         </div>
       </aside>
+    </div>
+  </section>
+
+  <!-- 3. QUIZ SCREEN -->
+  <section id="mixed" class="screen" aria-label="Quiz">
+    <div class="mixed-shell">
+      <div class="mixed-top">
+        <strong id="mixed-count"></strong>
+        <button type="button" id="mixed-end" class="btn-secondary btn-sm">End quiz</button>
+      </div>
+      <div class="linear-progress" role="progressbar" aria-label="Questions answered" aria-valuemin="0" aria-valuemax="100">
+        <div class="linear-progress-fill" id="mixed-progress"></div>
+      </div>
+      <article class="panel mixed-card">
+        <div class="mixed-meta"><span id="mixed-type" class="mini-pill"></span><span id="mixed-deck" class="mini-pill"></span><span id="mixed-via" class="mixed-via"></span></div>
+        <h2 id="mixed-prompt" class="mixed-prompt" tabindex="-1"></h2>
+        <pre id="mixed-code" class="mixed-code hidden"></pre>
+        <div id="mixed-answer"></div>
+        <div id="mixed-feedback" class="mixed-feedback" aria-live="polite"></div>
+        <p id="mixed-error" class="mixed-error" role="alert"></p>
+        <button type="button" id="mixed-next" class="btn-primary mixed-next hidden"></button>
+      </article>
     </div>
   </section>
 
@@ -840,13 +841,13 @@
           <div class="score-detail" id="score-detail"></div>
         </div>
 
-        <h3 class="dash-heading">Breakdown</h3>
+        <h3 class="dash-heading" id="breakdown-title">Breakdown</h3>
         <div class="breakdown" id="breakdown"></div>
 
         <div id="schedule-status" class="schedule-status-box muted small"></div>
 
         <div class="actions results-actions">
-          <button id="restart-btn" class="btn-primary w-full" type="button">New Quiz</button>
+          <button id="restart-btn" class="btn-primary w-full" type="button">Start another</button>
           <button id="view-history-btn" class="btn-secondary w-full" type="button">View History</button>
         </div>
       </aside>
@@ -866,7 +867,7 @@
       <div id="history-list-wrap" class="panel">
         <div class="panel-head">
           <h2 class="panel-title">STUDY HISTORY</h2>
-          <button type="button" class="btn-primary btn-sm" id="history-new-quiz-btn">New Quiz</button>
+          <button type="button" class="btn-primary btn-sm" id="history-new-quiz-btn">Start a quiz</button>
         </div>
         <p class="muted small" id="history-loading">Loading...</p>
         <ol class="history-list" id="history-list"></ol>
@@ -897,6 +898,7 @@
 </main>
 
 <script src="/app.js" defer></script>
+<script src="/quiz.js" defer></script>
 <script src="/tutor.js" defer></script>
 </body>
 </html>

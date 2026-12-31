@@ -2,9 +2,9 @@
 
 const express = require('express');
 const { bankStats } = require('../lib/questions/bank');
-const { createQuiz, getQuiz, answerQuestion, finishQuiz } = require('../lib/quizzes');
+const { createQuiz, getQuiz, answerQuestion, finishQuiz, historyEntry } = require('../lib/quizzes');
 
-function quizRoutes({ db, cardSync }) {
+function quizRoutes({ db, cardSync, saveHistory }) {
   const router = express.Router();
   // Errors with a `status` are the caller's; the rest go to the app's error handler.
   const route = (handler) => async (req, res, next) => {
@@ -24,7 +24,12 @@ function quizRoutes({ db, cardSync }) {
   router.post('/api/quizzes/:id/questions/:position/answer', route((req, res) => {
     res.json(answerQuestion(db, req.params.id, req.params.position, req.body || {}));
   }));
-  router.post('/api/quizzes/:id/finish', route((req, res) => res.json(finishQuiz(db, req.params.id))));
+  router.post('/api/quizzes/:id/finish', route(async (req, res) => {
+    const wasOpen = !getQuiz(db, req.params.id).finishedAt;
+    const result = finishQuiz(db, req.params.id);
+    if (wasOpen && result.answered) await saveHistory(historyEntry(getQuiz(db, req.params.id), result));
+    res.json(result);
+  }));
 
   router.get('/api/questions/stats', route(async (_req, res) => {
     await cardSync.ensureFresh();

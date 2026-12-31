@@ -150,6 +150,13 @@ describe('quiz routes', () => {
     assert.equal(result.review.ratings.length, 12);
     assert.equal(result.correct, reloaded.questions.filter((q) => q.correct).length);
     assert.equal((await app.post(`/api/quizzes/${quiz.id}/finish`)).body.finishedAt, result.finishedAt);
+
+    const { history } = (await app.get('/api/history')).body;
+    assert.equal(history.filter((e) => e.mode === 'mixed').length, 1, 'finishing twice saves one entry');
+    const entry = (await app.get(`/api/history/${history.at(-1).index}`)).body;
+    assert.equal(entry.score, result.score);
+    assert.equal(entry.quiz.length, result.answered);
+    assert.ok(entry.quiz.every((q) => q.front && q.back && q.deckName));
     assert.deepEqual(fake.writes(), []);
   });
 

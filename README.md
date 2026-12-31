@@ -10,14 +10,13 @@ Deploy anywhere with Docker.
 
 ## Features
 
-- **Four study modes**
-  - **Recall** — see front → reveal back → rate Again / Hard / Good / Easy
-  - **Multiple Choice** — from the question bank, which is made from the cards
-  - **Socratic Tutor** — live 1-on-1 Socratic tutoring through Mission Control's `socrates` agent with a live skill map, skill command buttons, and explicit confirmation before applying Anki ratings or adding new cards
+- **Cards** — see the front, show the back, rate again / hard / good / easy
+- **Quiz** — multiple choice, true or false, and short answers you check yourself, made from your cards and stored for reuse. A quiz can cover a deck, a topic, or everything, and mixes in linked cards from other decks
+- **Tutor** — live Socratic tutoring through Mission Control's `socrates` agent, with a skill map
 - **Real Anki reviews** — after you confirm, each rating is saved like an answer in Anki itself, and Anki picks the next date
 - **Deck picker** — fetches live deck list from Anki
-- **Quiz history** — persisted locally (JSONL); in-app browser coming soon
-- **Hotkeys** — Space to reveal, 1–4 to rate
+- **History** — every session, with its questions and your answers
+- **Hotkeys** — Space to reveal and 1–4 to rate; A–D, T or F to answer, Enter for the next question
 - **Single binary deploy** — one Dockerfile, no build step for the frontend
 
 ---
@@ -99,7 +98,7 @@ Quick reference:
 | GET    | `/api/cards?deck=&tag=`       | Cards from the local copy, with tags                       |
 | GET    | `/api/cards/:id`              | One card and the cards linked to it by shared tags         |
 | GET    | `/api/topics?deck=`           | Tags, the decks they connect, and how specific they are    |
-| POST   | `/api/quiz`            | Start a quiz → returns N cards             |
+| POST   | `/api/quiz`            | Cards to go through from memory            |
 | POST   | `/api/quizzes`                | New mixed quiz: `{deck?, tag?, count, types?, connected?}`  |
 | GET    | `/api/quizzes/:id`            | The quiz and the answers given so far                      |
 | POST   | `/api/quizzes/:id/questions/:position/answer` | `{choice}`, or for short answers `{text}` then `{correct}` |
@@ -114,8 +113,7 @@ Quick reference:
 
 ```json
 // Request
-{ "deck": "Docker", "count": 10, "mode": "recall" }
-// mode: "recall" (default) | "mc"
+{ "deck": "Docker", "count": 10 }
 ```
 
 See [docs/DESIGN.md](docs/DESIGN.md) for how questions are made and chosen.
@@ -123,11 +121,8 @@ See [docs/DESIGN.md](docs/DESIGN.md) for how questions are made and chosen.
 ### `POST /api/finish`
 
 ```json
-// Request — recall mode
+// Request
 { "deck": "Docker", "count": 10, "results": [{ "id": "1494...", "rating": "good" }] }
-
-// Request — multiple choice mode
-{ "deck": "Docker", "count": 10, "results": [{ "id": "1494...", "correct": true }] }
 
 // Response
 { "saved": true, "review": { "id": 7, "ratings": [{ "cardId": 1494, "rating": "good" }] }, "summary": { ... } }

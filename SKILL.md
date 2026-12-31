@@ -88,14 +88,12 @@ Multiple choice, true/false and short-answer questions are made from the cards b
 SQLite and reused. `POST /api/quizzes` builds a mixed quiz from them. See [docs/DESIGN.md](docs/DESIGN.md).
 The AI in this project is Socrates, through Mission Control. Quizzes work without it.
 
-### Quiz request
+### Cards request
 
 ```json
 POST /api/quiz
-{ "deck": "Docker", "count": 10, "mode": "recall" }
+{ "deck": "Docker", "count": 10 }
 ```
-
-`mode` is `"recall"` (default) or `"mc"` (multiple choice).
 
 ### Finish request
 
@@ -103,8 +101,6 @@ POST /api/quiz
 POST /api/finish
 { "deck": "Docker", "count": 10, "results": [{ "id": "1494...", "rating": "good" }] }
 ```
-
-For MC mode, replace `rating` with `"correct": true|false`. The server maps correct→good, incorrect→again for scheduling.
 
 ### Saving to Anki
 
