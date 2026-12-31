@@ -79,11 +79,10 @@ All endpoints are on the quizzer server (default `localhost:4318`).
 | POST   | `/api/finish`         | Submit answers, reschedule cards |
 | GET    | `/api/history`         | Full quiz history (JSONL)        |
 | POST   | `/api/session-quiz`    | Generate MC quiz from session goal + notes |
-| POST   | `/api/llm-cache/clear` | Wipe on-disk cluster cache       |
 
 ## Generation modes
 
-v2 adds two LLM-backed quiz generation paths. Both use an OpenAI-compatible
+The LLM is optional. Where it is used, it is an OpenAI-compatible
 chat-completions endpoint (defaults to MiniMax). The app must **not 500 when
 `LLM_API_KEY` is missing** — missing-key behaviour is documented below.
 
@@ -126,49 +125,28 @@ Response:
   sit in the same slot every time.
 - Not cached — fresh per request.
 
-### Cluster mode — `POST /api/quiz {deck, count, mode:"mc"}` (v2)
+### Question bank (no LLM needed)
 
-In v2, MC mode no longer uses arbitrary cards' backs as distractors. Instead:
-
-1. The server pulls `count * 4` cards from the deck (rich pool).
-2. Cards are grouped by their **primary tag** (first tag of each card).
-   Cards without tags go to a `"_untagged"` bucket. If most cards are
-   untagged (or only one tag bucket exists), all cards stay in one cluster.
-3. For **each cluster**, the server fires one LLM call with a
-   `CLUSTER_PROMPT` (in `lib/prompts.js`) containing the cluster's cards.
-   The LLM returns rich, concept-derived distractors + per-option
-   explanations — not random backs.
-4. The result is **cached** to disk at `${LLM_CACHE_DIR || './data/llm-cache'}/clusters.json`
-   keyed by `sha256(deckName + "|" + cardIds.sort().join(",") + "|" + contentHash)`
-   where `contentHash = sha256(concat of "id::front||back" per card)`. Subsequent
-   calls with unchanged content skip the LLM.
-5. Clusters are merged back into a single `cards` array of length `count`.
-   If a cluster fails (LLM error) or the merge can't reach `count` (tiny
-   decks with one cluster), the server pads with the legacy
-   distractor-from-backs logic — no explanations on padded cards.
-
-### Cache management — `POST /api/llm-cache/clear`
-
-Wipes `clusters.json` (and any future cache files). **No auth** — the deploy
-is LAN-only via Coolify. Documented inline; revisit before any public exposure.
+Multiple choice, true/false and short-answer questions are made from the cards by code, stored in
+SQLite and reused. `POST /api/quizzes` builds a mixed quiz from them. See [docs/DESIGN.md](docs/DESIGN.md).
+`POST /api/questions/enrich` optionally asks the LLM for questions that connect cards from two decks.
 
 ### Environment variables
 
 | Var               | Required for      | Default                       |
 |-------------------|-------------------|-------------------------------|
-| `LLM_API_KEY`     | session + cluster | **required** for both modes   |
-| `LLM_BASE_URL`    | both modes        | `https://api.minimax.io/v1` |
-| `LLM_MODEL`       | both modes        | `MiniMax-M3`                 |
-| `LLM_CACHE_DIR`   | cluster mode      | `./data/llm-cache`           |
-| `LLM_TIMEOUT_MS`  | both modes        | `30000`                       |
+| `LLM_API_KEY`     | session, enrich   | none (both are off)           |
+| `LLM_BASE_URL`    | session, enrich   | `https://api.minimax.io/v1` |
+| `LLM_MODEL`       | session, enrich   | `MiniMax-M3`                 |
+| `LLM_TIMEOUT_MS`  | session, enrich   | `30000`                       |
 
 ### Missing `LLM_API_KEY` behaviour
 
 | Endpoint                          | Behaviour when key is missing                  |
 |-----------------------------------|------------------------------------------------|
 | `POST /api/session-quiz`          | Returns `503 {error:"LLM_API_KEY is not set..."}` |
-| `POST /api/quiz?mode=mc`          | Falls back to distractor-from-backs; options **have no `explanation` field**; logs `[mc] LLM_API_KEY not set — using distractor-from-backs mode (no explanations)` to console. No `5xx`. |
-| `POST /api/quiz?mode=recall`      | Unaffected.                                    |
+| `POST /api/questions/enrich`      | Returns `503` with the reason.                 |
+| `POST /api/quiz`, `/api/quizzes`  | Unaffected.                                    |
 
 ### Quiz request
 

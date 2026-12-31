@@ -62,11 +62,13 @@ Made by code from the cards, so the answer is always card text.
 |---|---|---|---|---|
 | Command | front is a command, or asks what one does, or the back is one | what does it do; which command does this | command + description | write it, **basic commands only** |
 | Code | back contains program lines | what does this program do | - | explain what it does |
-| Concept | everything else | pick the answer | statement | answer in your own words |
+| Concept | everything else | pick the answer | definitions only | answer in your own words |
 
 - **Basic command**: at most 4 words without `sudo`, at most 1 flag, no bundled flags longer than
   2 letters, no pipes. `git commit -m` is asked as "write it"; `tar -czvf` only as "what does it do".
-- **Code is read, never written.**
+- **Code is read, never written.** A back counts as a program if it starts with one or has 5 or more program lines.
+- **True/false** always comes in pairs, one true and one false. A false statement never pairs two concepts where
+  one card names the other: the definition of supervised learning is also true of regression.
 - **Wrong options** come from the most closely linked cards of the same kind, other decks included. Text too
   similar to the right answer is skipped, because it could also be right.
 - **Short answers are marked by Tom.** For commands the app suggests right or wrong; he can overrule it.

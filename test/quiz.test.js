@@ -3,11 +3,9 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const fs = require('node:fs');
 const net = require('node:net');
-const os = require('node:os');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { startApp } = require('./helpers/app');
+const { startFakeAnki } = require('./helpers/fake-anki');
 
 const listen = (handler) => new Promise((resolve) => {
   const srv = http.createServer(handler);
@@ -21,33 +19,6 @@ const freePort = () => new Promise((resolve) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-async function startApp(env) {
-  const port = await freePort();
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quizzer-test-'));
-  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-    env: { PATH: process.env.PATH, PORT: String(port), DATA_DIR: dataDir, ...env },
-    stdio: 'ignore',
-  });
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; ; i++) {
-    try { await fetch(`${base}/api/health`); break; } catch (e) {
-      if (i > 100) throw e;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-  }
-  return {
-    base,
-    stop: () => { child.kill('SIGKILL'); fs.rmSync(dataDir, { recursive: true, force: true }); },
-  };
-}
-
-const CARDS = [1, 2].map((id) => ({
-  cardId: id,
-  deckName: 'Small',
-  tags: [],
-  fields: { Front: { value: `Q${id}` }, Back: { value: `A${id}` } },
-}));
-
 const postQuiz = (base, body) => fetch(`${base}/api/quiz`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
@@ -55,44 +26,35 @@ const postQuiz = (base, body) => fetch(`${base}/api/quiz`, {
   signal: AbortSignal.timeout(5000),
 });
 
-describe('/api/quiz mc mode, deck smaller than count', () => {
-  let anki; let llm; let app; let llmReply;
+describe('/api/quiz, as the current UI calls it', () => {
+  let fake; let app;
+  before(async () => { fake = await startFakeAnki(); app = await startApp({ ANKI_URL: fake.url }); });
+  after(async () => { await app.stop(); await fake.close(); });
 
-  before(async () => {
-    anki = await listen((req, res) => {
-      let raw = '';
-      req.on('data', (d) => { raw += d; });
-      req.on('end', () => {
-        const { action } = JSON.parse(raw);
-        const result = { findCards: [1, 2], cardsInfo: CARDS }[action];
-        res.end(JSON.stringify({ result, error: null }));
-      });
-    });
-    llm = await listen((_req, res) => {
-      res.statusCode = llmReply.status;
-      res.end(llmReply.body);
-    });
-    app = await startApp({ ANKI_URL: urlOf(anki), LLM_API_KEY: 'x', LLM_BASE_URL: urlOf(llm) });
-  });
-  after(async () => { app.stop(); await close(anki); await close(llm); });
-
-  it('returns the cards it has when the LLM fails', async () => {
-    llmReply = { status: 402, body: '{"error":"insufficient balance"}' };
-    const res = await postQuiz(app.base, { deck: 'Small', count: 10, mode: 'mc' });
-    assert.equal(res.status, 200);
-    const { cards } = await res.json();
-    assert.deepEqual(cards.map((c) => c.id).sort(), [1, 2]);
-    assert.ok(cards.every((c) => c.options.length === 4));
+  it('mc: returns the cards it has when the deck is smaller than the count', async () => {
+    const { cards } = await (await postQuiz(app.base, { deck: 'Git', count: 10, mode: 'mc' })).json();
+    assert.equal(cards.length, 4);
+    for (const c of cards) {
+      assert.equal(c.deckName, 'Git');
+      assert.equal(c.options.filter((o) => o.isCorrect).length, 1);
+      assert.ok(c.options.length >= 3 && c.options.every((o) => o.label && o.text));
+    }
+    assert.ok(cards.every((c) => c.back === c.options.find((o) => o.isCorrect).text), 'the answer shown is the right option');
+    assert.ok(cards.some((c) => c.front.includes('```\ngit ')), 'commands are shown as code');
   });
 
-  it('returns the cards it has when the LLM skips some', async () => {
-    const options = [true, false, false, false].map((correct, i) => ({ text: `o${i}`, correct }));
-    const content = JSON.stringify({ cards: [{ id: '1', options }] });
-    llmReply = { status: 200, body: JSON.stringify({ choices: [{ message: { content } }] }) };
-    const res = await postQuiz(app.base, { deck: 'Small', count: 10, mode: 'mc' });
-    assert.equal(res.status, 200);
-    const { cards } = await res.json();
-    assert.deepEqual(cards.map((c) => c.id).sort(), [1, 2]);
+  it('recall: returns cards as written, with their tags', async () => {
+    const { cards } = await (await postQuiz(app.base, { deck: 'All', count: 50, mode: 'recall' })).json();
+    assert.equal(cards.length, fake.cards.length);
+    const card = cards.find((c) => c.front.startsWith("What's the difference between CMD"));
+    assert.ok(card.back.includes('docker run <image> other_cmd'));
+    assert.deepEqual(card.tags, ['docker-basics', 'dockerfile']);
+  });
+
+  it('says so when there is nothing in the deck', async () => {
+    const res = await (await postQuiz(app.base, { deck: 'Nope', count: 5, mode: 'mc' })).json();
+    assert.deepEqual(res.cards, []);
+    assert.match(res.message, /No cards found/);
   });
 });
 

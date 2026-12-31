@@ -4,3 +4,5 @@ data/
 .env
 summary.md
 memory.md
+test-results/
+playwright-report/
