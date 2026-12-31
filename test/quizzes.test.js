@@ -1,11 +1,9 @@
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const http = require('node:http');
 const { openDb } = require('../lib/db');
 const { writeCards, readCards } = require('../lib/cards');
 const { createAnki } = require('../lib/anki');
 const { refreshBank } = require('../lib/questions/bank');
-const { enrichBank } = require('../lib/questions/enrich');
 const { createQuiz, answerQuestion, finishQuiz, typeQuotas } = require('../lib/quizzes');
 const { startFakeAnki } = require('./helpers/fake-anki');
 const { startApp } = require('./helpers/app');
@@ -110,41 +108,9 @@ describe('question bank', () => {
       assert.equal(Object.values(typeQuotas(n, ['mc', 'tf', 'short'])).reduce((a, b) => a + b), n);
     }
   });
-
-  describe('LLM questions', () => {
-    const good = {
-      question: 'Which of these explains why a published port ignores firewall rules?',
-      answerCard: 'B',
-      wrong: ['Images are signed', 'Volumes persist', 'Logs rotate daily'].map((text) => ({ text, why: 'Unrelated.' })),
-      explanation: 'Both cards are about how Docker forwards traffic.',
-    };
-
-    it('stores questions about linked cards, answered by a card, and does not ask twice for the same pair', async () => {
-      const prompts = [];
-      const callLLM = async ({ userPrompt }) => { prompts.push(userPrompt); return good; };
-      assert.equal((await enrichBank(db, { callLLM, limit: 1 })).added, 1);
-      const q = db.prepare("SELECT * FROM questions WHERE source = 'llm'").get();
-      const right = JSON.parse(q.options).find((o) => o.correct).text;
-      assert.ok(fake.cards.some((c) => c.id === q.card_id && c.back.startsWith(right)));
-      await enrichBank(db, { callLLM, limit: 1 });
-      assert.notEqual(prompts[0], prompts[1]);
-      assert.deepEqual(refreshBank(db), { added: 0, retired: 0 });
-    });
-
-    it('rejects unusable replies and stops when the LLM is unavailable', async () => {
-      const bad = [{}, { ...good, answerCard: 'C' }, { ...good, wrong: good.wrong.slice(1) }, { ...good, wrong: Array(3).fill(good.wrong[0]) }];
-      for (const reply of bad) {
-        const out = await enrichBank(db, { callLLM: async () => reply, limit: 1 });
-        assert.equal(out.added, 0);
-        assert.equal(out.rejected.length, 1);
-      }
-      await assert.rejects(enrichBank(db, { callLLM: async () => { throw new Error('LLM HTTP 402'); } }), /402/);
-      assert.equal(count("source = 'llm'"), 0);
-    });
-  });
 });
 
-describe('quiz routes, without an LLM', () => {
+describe('quiz routes', () => {
   let fake; let app;
   before(async () => { fake = await startFakeAnki(); app = await startApp({ ANKI_URL: fake.url }); });
   after(async () => { await app.stop(); await fake.close(); });
@@ -209,31 +175,5 @@ describe('quiz routes, without an LLM', () => {
     const { body: quiz } = await app.post('/api/quizzes', { count: 1, types: ['mc'] });
     assert.equal((await answer(quiz, { position: 1 }, { choice: 'Z' })).status, 400);
     assert.equal((await answer(quiz, { position: 9 }, { choice: 'A' })).status, 404);
-  });
-
-  it('says so when questions can not be made, and quizzes still work', async () => {
-    const res = await app.post('/api/questions/enrich');
-    assert.equal(res.status, 503);
-    assert.match(res.body.error, /LLM_API_KEY is not set/);
-    assert.equal((await app.post('/api/quizzes', { count: 3 })).status, 201);
-  });
-});
-
-describe('quizzes with a failing LLM', () => {
-  it('do not call it', async () => {
-    let calls = 0;
-    const llm = http.createServer((_req, res) => { calls++; res.statusCode = 402; res.end('{}'); });
-    await new Promise((r) => { llm.listen(0, '127.0.0.1', r); });
-    const fake = await startFakeAnki();
-    const app = await startApp({ ANKI_URL: fake.url, LLM_API_KEY: 'x', LLM_BASE_URL: `http://127.0.0.1:${llm.address().port}` });
-    try {
-      assert.equal((await app.post('/api/quizzes', { count: 5 })).status, 201);
-      assert.equal((await app.post('/api/quiz', { deck: 'Git', count: 5, mode: 'mc' })).status, 200);
-      assert.equal(calls, 0);
-      assert.equal((await app.post('/api/questions/enrich')).status, 503);
-      assert.equal(calls, 1);
-    } finally {
-      await app.stop(); await fake.close(); llm.close();
-    }
   });
 });

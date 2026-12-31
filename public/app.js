@@ -1,11 +1,9 @@
 // Quizzer frontend logic (pure vanilla JS, no build step).
-// Preserves all existing quiz, notes-to-quiz, history, and AnkiConnect API contracts.
 
 const $ = (id) => document.getElementById(id);
 const screens = {
   setup: $('setup'),
   quiz: $('quiz'),
-  notes: $('notes-quiz'),
   results: $('results'),
   tutor: $('tutor'),
   history: $('history'),
@@ -21,7 +19,7 @@ const state = {
   deckSearch: '',
   count: 10,
   mode: 'recall',     // 'recall' | 'mc'
-  sessionType: 'daily', // 'daily' | 'cluster' | 'tutor'
+  sessionType: 'daily', // 'daily' | 'tutor'
   cards: [],
   idx: 0,
   revealed: false,
@@ -30,18 +28,6 @@ const state = {
   results: [],
   quizStartedAt: null,
   quizTimer: null,
-};
-
-// Dedicated state for Notes-to-Quiz studio (3-column workspace)
-const notesState = {
-  active: false,
-  goal: '',
-  notes: '',
-  concepts: [],   // [{ title, background, intuition, quizCount }]
-  cards: [],      // flattened [{ id, front, back, options, cluster, conceptIdx }]
-  idx: 0,
-  mcAnswered: false,
-  results: [],
 };
 
 const historyState = {
@@ -158,9 +144,7 @@ function closeMobileMenu() {
 }
 
 function updateNavActive(screenName) {
-  const navKey = screenName === 'notes'
-    ? 'notes'
-    : (screenName === 'history' ? 'history' : 'setup');
+  const navKey = screenName === 'history' ? 'history' : 'setup';
 
   document.querySelectorAll('.nav-pill, .mobile-nav-item').forEach((el) => {
     el.classList.toggle('active', el.getAttribute('data-nav') === navKey);
@@ -235,7 +219,6 @@ async function refreshHealth() {
       text.textContent = 'Anki unreachable';
     }
     $('health-pre').textContent = JSON.stringify(h, null, 2);
-    updateNotesLlmStatus();
     updateAnkiFooter();
     return h.ok;
   } catch (e) {
@@ -243,25 +226,7 @@ async function refreshHealth() {
     dot.className = 'dot bad';
     text.textContent = 'API error';
     $('health-pre').textContent = String(e);
-    updateNotesLlmStatus();
     return false;
-  }
-}
-
-function updateNotesLlmStatus() {
-  const el = $('notes-llm-status');
-  if (!el) return;
-  const h = state.health;
-  if (!h) {
-    el.textContent = 'Checking LLM configuration...';
-    return;
-  }
-  if (h.llmConfigured) {
-    el.textContent = h.llmModel
-      ? `Server LLM ready (${h.llmModel})`
-      : 'Server LLM configured and ready';
-  } else {
-    el.textContent = 'LLM_API_KEY is not set on the server. Concept generation requires an LLM key.';
   }
 }
 
@@ -531,43 +496,19 @@ for (const r of document.querySelectorAll('input[name="quiz-mode"]')) {
 for (const r of document.querySelectorAll('input[name="session-type"]')) {
   r.addEventListener('change', (e) => {
     state.sessionType = e.target.value;
-    const isCluster = state.sessionType === 'cluster';
     const isTutor = state.sessionType === 'tutor';
-    $('daily-options').classList.toggle('hidden', isCluster || isTutor);
-    $('cluster-options').classList.toggle('hidden', !isCluster);
+    $('daily-options').classList.toggle('hidden', isTutor);
     $('tutor-options').classList.toggle('hidden', !isTutor);
 
     if (isTutor && state.deck === 'All' && state.decks.length) {
       selectDeck(state.decks[0]);
     }
-    if (!isCluster && !isTutor) {
+    if (!isTutor) {
       $('start-btn').disabled = !state.decks.length;
     }
     document.dispatchEvent(new CustomEvent('sessiontypechange', { detail: { sessionType: state.sessionType } }));
   });
 }
-
-// Sync Home Notes-to-Quiz inputs with dedicated Notes-to-Quiz studio
-$('home-session-goal').addEventListener('input', (e) => {
-  $('session-goal').value = e.target.value;
-});
-$('home-session-notes').addEventListener('input', (e) => {
-  $('session-notes').value = e.target.value;
-  updateNotesWordCount();
-});
-$('home-notes-open-btn').addEventListener('click', () => {
-  $('session-goal').value = $('home-session-goal').value || $('session-goal').value;
-  $('session-notes').value = $('home-session-notes').value || $('session-notes').value;
-  updateNotesWordCount();
-  showScreen('notes');
-});
-$('home-notes-generate-btn').addEventListener('click', () => {
-  $('session-goal').value = $('home-session-goal').value;
-  $('session-notes').value = $('home-session-notes').value;
-  updateNotesWordCount();
-  showScreen('notes');
-  startNotesQuiz();
-});
 
 // --- Flash Cards Quiz Flow (#quiz) -------------------------------------
 
@@ -931,7 +872,6 @@ async function finishQuiz() {
   showScreen('results');
   renderResults({
     mode: state.mode,
-    sessionType: 'daily',
     deck: state.deck,
     results: state.results,
   });
@@ -1086,347 +1026,9 @@ document.querySelectorAll('.fc-end-trigger').forEach((btn) => {
   });
 });
 
-// --- Notes-to-Quiz Studio (#notes-quiz) --------------------------------
-
-function updateNotesWordCount() {
-  const txt = ($('session-notes')?.value || '').trim();
-  const words = txt ? txt.split(/\s+/).length : 0;
-  const el = $('notes-word-count');
-  if (el) {
-    el.textContent = `Word count: ${words} word${words === 1 ? '' : 's'}`;
-  }
-}
-
-$('session-notes').addEventListener('input', () => {
-  $('home-session-notes').value = $('session-notes').value;
-  updateNotesWordCount();
-});
-$('session-goal').addEventListener('input', () => {
-  $('home-session-goal').value = $('session-goal').value;
-});
-
-$('notes-generate-btn').addEventListener('click', startNotesQuiz);
-$('notes-end-btn').addEventListener('click', () => {
-  notesState.active = false;
-  $('notes-active-drill').classList.add('hidden');
-  $('notes-empty-state').classList.remove('hidden');
-  renderNotesCoverage();
-});
-$('notes-next-btn').addEventListener('click', notesNext);
-
-async function startNotesQuiz() {
-  const goal = $('session-goal').value.trim();
-  const notes = $('session-notes').value.trim();
-  if (!goal && !notes) {
-    alert('Enter a learning goal or paste some study notes first.');
-    return;
-  }
-
-  $('notes-generate-btn').disabled = true;
-  showLoading('Generating concept quiz from your notes...', 'Usually takes 20 to 60 seconds.');
-
-  try {
-    const data = await api('/api/session-quiz', {
-      method: 'POST',
-      body: JSON.stringify({ goal, notes }),
-    });
-
-    const concepts = [];
-    const cards = [];
-    for (const [cIdx, concept] of (data.concepts || []).entries()) {
-      const qList = Array.isArray(concept.quiz) ? concept.quiz : [];
-      concepts.push({
-        title: concept.title || `Concept ${cIdx + 1}`,
-        background: concept.background || '',
-        intuition: concept.intuition || '',
-        quizCount: qList.length,
-      });
-      for (const q of qList) {
-        cards.push({
-          id: `session-${cards.length}`,
-          front: q.question || '(no question)',
-          back: (q.options || []).find((o) => o.isCorrect)?.text || '',
-          options: (q.options || []).map((o) => ({
-            label: o.label,
-            text: o.text,
-            isCorrect: !!o.isCorrect,
-            explanation: o.explanation || null,
-          })),
-          cluster: {
-            title: concept.title || `Concept ${cIdx + 1}`,
-            background: concept.background || '',
-            intuition: concept.intuition || '',
-          },
-          conceptIdx: cIdx,
-        });
-      }
-    }
-
-    if (!cards.length) {
-      alert(data.error || 'No questions were generated. Try adding more detailed notes.');
-      return;
-    }
-
-    notesState.active = true;
-    notesState.goal = goal;
-    notesState.notes = notes;
-    notesState.concepts = concepts;
-    notesState.cards = cards;
-    notesState.idx = 0;
-    notesState.mcAnswered = false;
-    notesState.results = [];
-
-    $('notes-empty-state').classList.add('hidden');
-    $('notes-active-drill').classList.remove('hidden');
-    renderNotesQuestion();
-  } catch (e) {
-    alert(`Failed to generate quiz: ${e.message}`);
-  } finally {
-    hideLoading();
-    $('notes-generate-btn').disabled = false;
-  }
-}
-
-function renderNotesQuestion() {
-  const card = notesState.cards[notesState.idx];
-  if (!card) return finishNotesQuiz();
-
-  notesState.mcAnswered = false;
-  const total = notesState.cards.length;
-  const curConcept = notesState.concepts[card.conceptIdx];
-  const shortGoal = notesState.goal ? notesState.goal.split(':')[0].slice(0, 32) : 'Notes Drill';
-
-  $('notes-q-meta').textContent = `ACTIVE DRILL: ${shortGoal.toUpperCase()} · QUESTION ${notesState.idx + 1} OF ${total}`;
-  $('notes-concept-title').textContent = `CONCEPT: ${curConcept ? curConcept.title : 'Concept'}`;
-  $('notes-question-text').textContent = card.front;
-
-  // Optional real background & intuition from /api/session-quiz
-  const bgDetails = $('notes-bg-details');
-  const bgBody = $('notes-bg-body');
-  if (curConcept && (curConcept.background || curConcept.intuition)) {
-    bgBody.innerHTML = '';
-    if (curConcept.background) {
-      const p = document.createElement('p');
-      p.style.margin = '0';
-      p.innerHTML = `<strong>Background:</strong> ${escapeHtml(curConcept.background)}`;
-      bgBody.appendChild(p);
-    }
-    if (curConcept.intuition) {
-      const p = document.createElement('p');
-      p.style.margin = '0';
-      p.innerHTML = `<strong>Intuition:</strong> ${escapeHtml(curConcept.intuition)}`;
-      bgBody.appendChild(p);
-    }
-    bgDetails.open = false;
-    bgDetails.classList.remove('hidden');
-  } else {
-    bgDetails.classList.add('hidden');
-  }
-
-  $('notes-mc-feedback').classList.add('hidden');
-  $('notes-mc-explanations').classList.add('hidden');
-  $('notes-next-actions').classList.add('hidden');
-
-  const optsWrap = $('notes-mc-options');
-  optsWrap.innerHTML = '';
-  for (const opt of card.options) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mc-option';
-    btn.dataset.label = opt.label;
-    btn.dataset.correct = String(!!opt.isCorrect);
-    btn.innerHTML = `<span class="mc-letter">${escapeHtml(opt.label)}</span><span class="mc-text">${escapeHtml(opt.text)}</span>`;
-    btn.addEventListener('click', () => pickNotesOption(btn, opt));
-    optsWrap.appendChild(btn);
-  }
-
-  renderNotesStepper(card.conceptIdx);
-  renderNotesCoverage();
-}
-
-function pickNotesOption(btn, opt) {
-  if (notesState.mcAnswered) return;
-  notesState.mcAnswered = true;
-
-  const card = notesState.cards[notesState.idx];
-  const container = $('notes-mc-options');
-
-  for (const b of container.querySelectorAll('.mc-option')) {
-    const isCorrect = b.dataset.correct === 'true';
-    b.disabled = true;
-    if (isCorrect) b.classList.add('correct');
-    else if (b === btn) b.classList.add('incorrect');
-    else b.classList.add('dim');
-  }
-
-  const fb = $('notes-mc-feedback');
-  if (opt.isCorrect) {
-    fb.className = 'mc-feedback ok';
-    const explanation = opt.explanation ? ` ${escapeHtml(opt.explanation)}` : '';
-    fb.innerHTML = `✓ Correct!${explanation}`;
-  } else {
-    const correctBtn = container.querySelector('.mc-option.correct');
-    const correctLabel = correctBtn ? correctBtn.dataset.label : '?';
-    const correctOpt = card.options.find((o) => o.isCorrect);
-    const explanation = correctOpt && correctOpt.explanation ? ` ${escapeHtml(correctOpt.explanation)}` : '';
-    fb.className = 'mc-feedback bad';
-    fb.innerHTML = `✗ Incorrect. Correct answer: <strong>${escapeHtml(correctLabel)}.</strong>${explanation}`;
-  }
-  fb.classList.remove('hidden');
-
-  renderMCExplanations($('notes-mc-explanations'), card.options, opt.label);
-
-  notesState.results.push({
-    id: card.id,
-    correct: !!opt.isCorrect,
-    front: card.front,
-    back: card.back,
-    options: card.options,
-    pickedLabel: opt.label,
-    deck: 'Notes',
-    mode: 'mc',
-    sessionType: 'cluster',
-    conceptIdx: card.conceptIdx,
-  });
-
-  renderNotesCoverage();
-  $('notes-next-btn').textContent = notesState.idx + 1 >= notesState.cards.length
-    ? 'Finish Drill →'
-    : 'Next Question →';
-  $('notes-next-actions').classList.remove('hidden');
-}
-
-function notesNext() {
-  $('notes-next-actions').classList.add('hidden');
-  notesState.idx++;
-  if (notesState.idx >= notesState.cards.length) {
-    finishNotesQuiz();
-  } else {
-    renderNotesQuestion();
-  }
-}
-
-function renderNotesStepper(activeConceptIdx) {
-  const wrap = $('notes-concept-stepper');
-  if (!wrap) return;
-  wrap.innerHTML = '';
-
-  notesState.concepts.forEach((c, idx) => {
-    const isDone = idx < activeConceptIdx;
-    const isActive = idx === activeConceptIdx;
-    const node = document.createElement('div');
-    node.className = `stepper-node${isActive ? ' active' : (isDone ? ' done' : '')}`;
-    const shortTitle = c.title.length > 22 ? `${c.title.slice(0, 21)}…` : c.title;
-    node.innerHTML = `
-      <span class="stepper-dot" aria-hidden="true">${isDone ? '✓' : (isActive ? '●' : '')}</span>
-      <span>Concept ${idx + 1}: ${escapeHtml(shortTitle)}</span>`;
-    wrap.appendChild(node);
-
-    if (idx < notesState.concepts.length - 1) {
-      const line = document.createElement('div');
-      line.className = `stepper-line${isDone ? ' done' : ''}`;
-      wrap.appendChild(line);
-    }
-  });
-}
-
-function renderNotesCoverage() {
-  const arc = $('notes-coverage-arc');
-  const pctEl = $('notes-coverage-pct');
-  const subEl = $('notes-coverage-sub');
-  const listEl = $('notes-concepts-list');
-
-  if (!notesState.active || !notesState.cards.length) {
-    setSvgRing(arc, 0, 219.9);
-    pctEl.textContent = '0%';
-    subEl.textContent = 'Not started';
-    listEl.innerHTML = '<div class="dash-empty muted small">Concepts will appear here after generation.</div>';
-    return;
-  }
-
-  const total = notesState.cards.length;
-  const answered = notesState.results.length;
-  const pct = Math.round((answered / total) * 100);
-  setSvgRing(arc, pct, 219.9);
-  pctEl.textContent = `${pct}%`;
-  subEl.textContent = `${answered} of ${total} drilled`;
-
-  const currentCard = notesState.cards[notesState.idx];
-  const activeConceptIdx = currentCard ? currentCard.conceptIdx : -1;
-
-  listEl.innerHTML = '';
-  notesState.concepts.forEach((c, idx) => {
-    const answeredInConcept = notesState.results.filter((r) => r.conceptIdx === idx).length;
-    const conceptPct = c.quizCount ? Math.round((answeredInConcept / c.quizCount) * 100) : 0;
-    const isDone = c.quizCount > 0 && answeredInConcept >= c.quizCount;
-    const isActive = idx === activeConceptIdx && !isDone;
-
-    const row = document.createElement('div');
-    row.className = `concept-card-row${isActive ? ' active' : (isDone ? ' done' : '')}`;
-
-    const badge = isDone
-      ? '<span class="status-chip done">Completed</span>'
-      : (isActive
-          ? '<span class="status-chip active">In Progress</span>'
-          : '<span class="status-chip">Up Next</span>');
-
-    row.innerHTML = `
-      <span class="concept-num">${idx + 1}</span>
-      <div class="concept-card-meta">
-        <strong>${escapeHtml(c.title)}</strong>
-        <span class="muted small">${c.quizCount} question${c.quizCount === 1 ? '' : 's'} &middot; ${conceptPct}% drilled</span>
-      </div>
-      ${badge}`;
-    listEl.appendChild(row);
-  });
-}
-
-async function finishNotesQuiz() {
-  hideAnkiReview();
-  notesState.active = false;
-  showScreen('results');
-  renderResults({
-    mode: 'mc',
-    sessionType: 'cluster',
-    deck: 'Notes',
-    results: notesState.results,
-  });
-
-  try {
-    const quizPayload = notesState.cards.map((c) => ({
-      id: c.id,
-      front: c.front,
-      back: c.back,
-      deckName: 'Notes',
-      options: c.options || null,
-      cluster: c.cluster || null,
-    }));
-    const r = await api('/api/finish', {
-      method: 'POST',
-      body: JSON.stringify({
-        deck: 'Notes',
-        count: notesState.cards.length,
-        mode: 'mc',
-        sessionType: 'cluster',
-        goal: notesState.goal,
-        notes: notesState.notes,
-        quiz: quizPayload,
-        results: notesState.results.map(({ id, correct, pickedLabel, sessionType }) => ({
-          id, correct, pickedLabel, sessionType,
-        })),
-      }),
-    });
-    $('schedule-status').textContent = r.saved
-      ? '✓ Saved to history. Notes drills do not reschedule Anki cards.'
-      : 'Failed to save to history.';
-  } catch (e) {
-    $('schedule-status').textContent = `Save error: ${e.message}`;
-  }
-}
-
 // --- Results Screen (#results) -----------------------------------------
 
-function renderResults({ mode, sessionType, deck, results }) {
+function renderResults({ mode, deck, results }) {
   const total = results.length;
   let score = 0;
   if (mode === 'mc') {
@@ -1445,11 +1047,7 @@ function renderResults({ mode, sessionType, deck, results }) {
     else counts[r.rating] = (counts[r.rating] || 0) + 1;
   }
 
-  if (sessionType === 'cluster') {
-    $('score-detail').innerHTML =
-      `<strong>${counts.correct}</strong> of <strong>${total}</strong> answered correctly<br>` +
-      'Mode: <strong>Notes-to-Quiz</strong>';
-  } else if (mode === 'mc') {
+  if (mode === 'mc') {
     $('score-detail').innerHTML =
       `<strong>${counts.correct}</strong> of <strong>${total}</strong> answered correctly<br>` +
       `Mode: <strong>Multiple Choice</strong> · Deck: <strong>${escapeHtml(deck)}</strong>`;
@@ -1474,13 +1072,11 @@ function renderResults({ mode, sessionType, deck, results }) {
   list.innerHTML = '';
   for (const r of results) {
     const li = document.createElement('li');
-    if (sessionType !== 'cluster') li.dataset.cardId = r.id;
+    li.dataset.cardId = r.id;
     if (mode === 'mc') {
       const tagClass = r.correct ? 'good' : 'again';
       const tagLabel = r.correct ? '✓' : '✗';
-      const metaHtml = r.sessionType === 'cluster'
-        ? (r.pickedLabel ? `<div class="meta-line">You picked <strong>${escapeHtml(r.pickedLabel)}</strong></div>` : '')
-        : `<div class="meta-line">${r.pickedLabel ? `You picked <strong>${escapeHtml(r.pickedLabel)}</strong> · ` : ''}card #${r.id} · ${escapeHtml(r.deck)}</div>`;
+      const metaHtml = `<div class="meta-line">${r.pickedLabel ? `You picked <strong>${escapeHtml(r.pickedLabel)}</strong> · ` : ''}card #${r.id} · ${escapeHtml(r.deck)}</div>`;
       li.innerHTML = `
         <div class="rating-tag ${tagClass}">${tagLabel}</div>
         <div>
@@ -1511,25 +1107,6 @@ $('restart-btn').addEventListener('click', () => {
 
 document.addEventListener('keydown', (e) => {
   if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-
-  // Notes-to-Quiz hotkeys
-  if (screens.notes.classList.contains('active') && notesState.active) {
-    if (!notesState.mcAnswered) {
-      const k = e.key.toUpperCase();
-      if (['A', 'B', 'C', 'D'].includes(k)) {
-        const btn = $('notes-mc-options').querySelector(`.mc-option[data-label="${k}"]`);
-        if (btn && !btn.disabled) {
-          e.preventDefault();
-          btn.click();
-          return;
-        }
-      }
-    } else if (e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault();
-      notesNext();
-      return;
-    }
-  }
 
   // Flash Cards hotkeys
   if (!screens.quiz.classList.contains('active')) return;
@@ -1576,7 +1153,6 @@ document.addEventListener('keydown', (e) => {
 
 function handleNavTarget(target) {
   if (target === 'history') openHistoryList();
-  else if (target === 'notes') showScreen('notes');
   else showScreen('setup');
 }
 
@@ -1749,7 +1325,8 @@ function renderHistoryDetail(entry) {
     return;
   }
 
-  $('history-retake-btn').classList.remove('hidden');
+  // Old notes quizzes can still be read, but not made again.
+  $('history-retake-btn').classList.toggle('hidden', entry.sessionType === 'cluster');
   $('history-no-quiz-payload').textContent = "This older quiz didn't save its questions. Only the score is available above.";
 
   if (!quiz.length) {
@@ -1808,22 +1385,12 @@ async function retakeFromHistory() {
   const entry = historyState.detail;
   if (!entry) return;
 
-  if (entry.sessionType === 'cluster') {
-    $('session-goal').value = entry.goal || '';
-    $('session-notes').value = entry.notes || '';
-    updateNotesWordCount();
-    showScreen('notes');
-    if (entry.goal || entry.notes) await startNotesQuiz();
-    return;
-  }
-
   if (!state.decks.length) await loadDecks();
 
   state.sessionType = 'daily';
   const dailyRadio = document.querySelector('input[name="session-type"][value="daily"]');
   if (dailyRadio) dailyRadio.checked = true;
   $('daily-options').classList.remove('hidden');
-  $('cluster-options').classList.add('hidden');
   $('tutor-options').classList.add('hidden');
 
   state.mode = entry.mode === 'mc' ? 'mc' : 'recall';
@@ -1862,7 +1429,6 @@ window.AnkiQuizzer = {
 // --- Boot --------------------------------------------------------------
 
 (async function init() {
-  updateNotesWordCount();
   const ok = await refreshHealth();
   if (ok) {
     await loadDecks();

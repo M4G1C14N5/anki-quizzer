@@ -1,17 +1,18 @@
 # Quizzer rebuild: design
 
-Storage choice and alternatives: [ADR-0001](adr/0001-sqlite-card-graph-and-question-bank.md).
+Decisions: [ADR-0001 storage](adr/0001-sqlite-card-graph-and-question-bank.md),
+[ADR-0002 Socrates is the AI](adr/0002-socrates-is-the-ai.md).
 
 ## The three parts
 
 | Part | Job | AI involved |
 |---|---|---|
 | **Cards** | Practise cards as they are written, by deck or tag, and record progress in Anki | None |
-| **Quiz** | Mixed questions about the cards, across decks where tags connect them | Optional; adds questions to the bank |
-| **Tutor** | A live Socratic session on a deck or tag | Yes, the `socrates` agent in Mission Control |
+| **Quiz** | Mixed questions about the cards, across decks where tags connect them | None needed; Socrates adds new and harder questions |
+| **Tutor** | A live Socratic session on a deck or tag | Socrates, live |
 
-The navigation will be these three plus History. "Recall vs multiple choice" and "Notes-to-Quiz"
-stop being top-level modes: recall is Cards, multiple choice is one question type in Quiz.
+The navigation will be these three plus History. "Recall vs multiple choice" stops being a mode: recall is Cards,
+multiple choice is one question type in Quiz. Notes-to-Quiz is gone: it only worked with MiniMax.
 
 ## What was wrong
 
@@ -40,7 +41,7 @@ quizzes ──< quiz_questions >──┘          what was asked, and the answe
 - **card_tags**, **tag_stats**: which card has which tag; per tag the number of cards and decks and its
   weight, `ln(cards / cards with this tag)`.
 - **Links** are computed: two cards are linked with the sum of the weights of the tags they share.
-- **questions**: type, skill, prompt, code, options, answer, explanation, `source` (`card` or `llm`),
+- **questions**: type, skill, prompt, code, options, answer, explanation, `source` (`card`, or `llm` for Socrates),
   `status`. A unique `key` makes generation repeatable without duplicates.
 - **question_cards**: every card a question takes text from, with that card's `content_hash` at the time.
   If a card changes or is deleted, its questions are retired and new ones are made. Retired questions
@@ -73,9 +74,24 @@ Made by code from the cards, so the answer is always card text.
   similar to the right answer is skipped, because it could also be right.
 - **Short answers are marked by Tom.** For commands the app suggests right or wrong; he can overrule it.
 
-LLM questions are an extra: a separate step asks for questions about cards that are linked across decks,
-checks the reply, and stores them in the same bank. The right answer still has to be a card's text.
-A quiz never waits for it.
+## Questions from Socrates
+
+*Not built yet: waiting for Tom's answer on the approval rule.*
+
+Socrates is the only AI in this project. For material the generator can not cover well, Tom presses a button and
+Socrates writes questions through a Mission Control task, over the same API as tutoring:
+
+- **What it makes:** harder code-reading questions, command questions with a twist (which flag, what goes wrong), and
+  questions that connect cards from different decks through shared tags.
+- **What we send:** up to 10 cards with their ids and tags, the links between them, and the prompts we already have, so
+  it makes something new.
+- **What comes back:** questions with the ids of the cards they came from. The quizzer checks each one (one right answer,
+  distinct options, known card ids, no answer in the question) before it enters the bank. Tom can remove a bad one.
+- **Reuse:** cards that already have Socrates questions are skipped, until the card changes. So Socrates only runs for
+  new material.
+- **Limits proposed:** 2 tasks a day apart from the 5 tutoring sessions, 15 minutes each, never automatic.
+
+The quizzer's only link to Mission Control is this HTTP API. It never reads or writes Mission Control's database.
 
 ## Choosing a quiz
 
@@ -95,7 +111,7 @@ use it. `test/no-unconfirmed-writes.test.js` fails if a quiz writes earlier.
 
 Feasible as it is. Mission Control's `/api/tutor/*` and the `socrates` agent already run the skill
 (diagnostic, 0-5 skill map, strict levels), and results are confirmed before anything is written to Anki. The
-contract stays unchanged. Limits: 5 sessions a day, one at a time, up to a minute to start. Phase 3 improves what
+tutoring contract stays unchanged. Limits: 5 sessions a day, one at a time, up to a minute to start. Phase 3 improves what
 we send: the cards of a topic together with linked cards from other decks, and those answered wrong in quizzes.
 
 ## Tests
@@ -109,5 +125,6 @@ we send: the cards of a topic together with linked cards from other decks, and t
 ## Phases
 
 1. This document, data layer, question bank, quiz API. The current multiple-choice mode uses the bank.
-2. New UI for Cards and Quiz; `answerCards`; every Anki write behind a confirmation.
+2. Every Anki write behind a confirmation; MiniMax removed; ratings recorded as real reviews; new UI for Cards and
+   Quiz; questions from Socrates once the approval rule is settled.
 3. Tutor context from the graph, history in SQLite, backup of `/data`, removal of old code.

@@ -79,75 +79,14 @@ All endpoints are on the quizzer server (default `localhost:4318`).
 | POST   | `/api/finish`         | Save a finished quiz, return ratings to confirm |
 | POST   | `/api/reviews/:id/confirm` | Write the confirmed ratings to Anki |
 | GET    | `/api/history`         | Full quiz history (JSONL)        |
-| POST   | `/api/session-quiz`    | Generate MC quiz from session goal + notes |
 
-## Generation modes
+## Questions
 
-The LLM is optional. Where it is used, it is an OpenAI-compatible
-chat-completions endpoint (defaults to MiniMax). The app must **not 500 when
-`LLM_API_KEY` is missing** — missing-key behaviour is documented below.
-
-### Session mode — `POST /api/session-quiz`
-
-Body:
-
-```json
-{ "goal": "<markdown>", "notes": "<markdown>" }
-```
-
-Response:
-
-```json
-{
-  "concepts": [
-    {
-      "title": "...",
-      "background": "...",
-      "intuition": "...",
-      "quiz": [
-        { "question": "...",
-          "options": [
-            { "label": "A", "text": "...", "isCorrect": false, "explanation": "..." },
-            { "label": "B", "text": "...", "isCorrect": true,  "explanation": "..." },
-            { "label": "C", "text": "...", "isCorrect": false, "explanation": "..." },
-            { "label": "D", "text": "...", "isCorrect": false, "explanation": "..." }
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
-
-- 1–3 concepts, each with exactly 5 MC questions (server drops/filters malformed entries).
-- 4 labelled options per question, exactly one correct.
-- `explanation` is required on every option (right and wrong).
-- The server applies a final shuffle on options so the correct answer doesn't
-  sit in the same slot every time.
-- Not cached — fresh per request.
-
-### Question bank (no LLM needed)
+### Question bank
 
 Multiple choice, true/false and short-answer questions are made from the cards by code, stored in
 SQLite and reused. `POST /api/quizzes` builds a mixed quiz from them. See [docs/DESIGN.md](docs/DESIGN.md).
-`POST /api/questions/enrich` optionally asks the LLM for questions that connect cards from two decks.
-
-### Environment variables
-
-| Var               | Required for      | Default                       |
-|-------------------|-------------------|-------------------------------|
-| `LLM_API_KEY`     | session, enrich   | none (both are off)           |
-| `LLM_BASE_URL`    | session, enrich   | `https://api.minimax.io/v1` |
-| `LLM_MODEL`       | session, enrich   | `MiniMax-M3`                 |
-| `LLM_TIMEOUT_MS`  | session, enrich   | `30000`                       |
-
-### Missing `LLM_API_KEY` behaviour
-
-| Endpoint                          | Behaviour when key is missing                  |
-|-----------------------------------|------------------------------------------------|
-| `POST /api/session-quiz`          | Returns `503 {error:"LLM_API_KEY is not set..."}` |
-| `POST /api/questions/enrich`      | Returns `503` with the reason.                 |
-| `POST /api/quiz`, `/api/quizzes`  | Unaffected.                                    |
+The AI in this project is Socrates, through Mission Control. Quizzes work without it.
 
 ### Quiz request
 

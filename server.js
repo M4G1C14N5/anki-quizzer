@@ -16,9 +16,6 @@
 //   GET  /api/topics?deck=        -> tags, the decks they connect and their weight
 //   POST /api/quizzes ...         -> mixed quizzes from the question bank, see routes/quizzes.js
 //   POST /api/quiz {deck, count, mode: "recall"|"mc"} -> cards for the current UI
-//   POST /api/session-quiz {goal, notes}
-//        -> { concepts: [{title, background, intuition, quiz:[...5 MCQs]}] }
-//        (legacy fields `summary`/`memory` are accepted as aliases for `goal`/`notes`)
 //   POST /api/finish {deck, count, mode, sessionType?, results:[...], quiz?:[...], goal?, notes?}
 //        -> saves to history, returns { saved, review } with the ratings to confirm. Never writes to Anki.
 //   POST /api/reviews/:id/confirm {ratings:[{cardId, rating}]} -> writes the confirmed ratings to Anki
@@ -31,8 +28,6 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
-const { callLLM } = require('./lib/llm');
-const { fillSessionPrompt } = require('./lib/prompts');
 const tutorLib = require('./lib/tutor');
 const { createAnki } = require('./lib/anki');
 const { createAnkiWriter, RATINGS } = require('./lib/anki-writer');
@@ -115,34 +110,12 @@ function isSyntheticResult(r) {
   return typeof r.id === 'string' && r.id.startsWith('session-');
 }
 
-// --- Notes-to-quiz helpers ----------------------------------------------
-// /api/session-quiz: LLM generates 1–3 concepts from goal+notes with 5 MCQs each.
-
 function shuffleInPlace(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
-}
-
-// Take a list of options (already has correct:true/false), apply a final
-// server-side shuffle, and assign labels A..D.
-function labelAndShuffle(options) {
-  if (!Array.isArray(options)) return [];
-  const cleaned = options.map((o) => ({
-    text: String(o && o.text ? o.text : ''),
-    isCorrect: !!(o && o.correct === true),
-    explanation: (o && typeof o.explanation === 'string') ? o.explanation : undefined,
-  }));
-  shuffleInPlace(cleaned);
-  const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
-  return cleaned.slice(0, 4).map((o, i) => ({
-    label: labels[i],
-    text: o.text,
-    isCorrect: o.isCorrect,
-    ...(o.explanation ? { explanation: o.explanation } : {}),
-  }));
 }
 
 // --- Routes ------------------------------------------------------------
@@ -164,8 +137,6 @@ app.get('/api/health/full', async (_req, res) => {
     ankiUrl: ANKI_URL,
     ankiVersion: ok.version || null,
     tutorConfigured: tutorCfg.configured,
-    llmConfigured: Boolean(process.env.LLM_API_KEY),
-    llmModel: process.env.LLM_MODEL || null,
     error: ok.error || null,
     port: PORT,
     time: new Date().toISOString(),
@@ -666,7 +637,7 @@ app.post('/api/tutor/:taskId/skip', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-app.use(quizRoutes({ db, cardSync, callLLM }));
+app.use(quizRoutes({ db, cardSync }));
 
 // Used by the current UI. Multiple choice comes from the question bank.
 app.post('/api/quiz', async (req, res, next) => {
@@ -703,61 +674,6 @@ app.post('/api/quiz', async (req, res, next) => {
     res.json({ deck, count, mode, cards });
   } catch (e) {
     if (e.status === 404) return res.json({ deck: req.body.deck, mode: 'mc', cards: [], message: e.message });
-    next(e);
-  }
-});
-
-app.post('/api/session-quiz', async (req, res, next) => {
-  try {
-    // Field names: goal + notes. Accept the legacy `summary`/`memory`
-    // aliases as a fallback so older clients keep working while we migrate.
-    const body = req.body || {};
-    let goal = (body.goal != null ? String(body.goal) : '');
-    let notes = (body.notes != null ? String(body.notes) : '');
-    if (!goal && body.summary != null) {
-      console.warn('[session-quiz] legacy field "summary" used; pass "goal" instead');
-      goal = String(body.summary);
-    }
-    if (!notes && body.memory != null) {
-      console.warn('[session-quiz] legacy field "memory" used; pass "notes" instead');
-      notes = String(body.memory);
-    }
-    if (!goal.trim() && !notes.trim()) {
-      return res.status(400).json({ error: 'goal and notes are both empty' });
-    }
-    if (!process.env.LLM_API_KEY) {
-      return res.status(503).json({
-        error: 'LLM_API_KEY is not set — /api/session-quiz requires it',
-      });
-    }
-
-    const userPrompt = fillSessionPrompt(goal, notes);
-    const parsed = await callLLM({ userPrompt, expectJson: true });
-
-    const rawConcepts = Array.isArray(parsed?.concepts) ? parsed.concepts : [];
-    const concepts = rawConcepts.map((c) => ({
-      title: String(c?.title || ''),
-      background: String(c?.background || ''),
-      intuition: String(c?.intuition || ''),
-      quiz: Array.isArray(c?.quiz) ? c.quiz.map((q) => ({
-        question: String(q?.question || ''),
-        options: labelAndShuffle(q?.options || []),
-      })).filter((q) => q.options.length === 4) : [],
-    })).filter((c) => c.quiz.length > 0);
-
-    if (!concepts.length) {
-      return res.status(502).json({ error: 'LLM returned no usable concepts' });
-    }
-
-    res.json({ concepts });
-  } catch (e) {
-    // Surface auth failures with a clear message (Tom requested 500-with-clear-msg on fake keys).
-    if (e && /LLM auth failed/i.test(e.message)) {
-      return res.status(500).json({ error: e.message });
-    }
-    if (e && e.code === 'LLM_NO_KEY') {
-      return res.status(503).json({ error: e.message });
-    }
     next(e);
   }
 });
@@ -935,7 +851,6 @@ if (require.main === module) {
     const tutorCfg = tutorLib.getTutorConfig();
     console.log(
       `[anki-quizzer] listening on :${PORT}, ANKI_URL=${ANKI_URL}` +
-      (process.env.LLM_API_KEY ? ' LLM=ON' : ' LLM=OFF') +
       (tutorCfg.configured ? ` TUTOR=ON(${tutorCfg.apiUrl})` : ' TUTOR=OFF'),
     );
   });

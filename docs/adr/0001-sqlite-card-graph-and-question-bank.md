@@ -18,7 +18,8 @@ Constraints:
 
 - Anki stays the source of truth for cards, tags and scheduling. Whatever we store about them is
   a copy that can be rebuilt.
-- Quizzes must work with no LLM, and should keep working when Anki is briefly down.
+- Quizzes from the cards must work without any AI, and should keep working when Anki is briefly down.
+  (AI is welcome on top of that: see [ADR-0002](0002-socrates-is-the-ai.md).)
 - The question bank and quiz answers exist only here, so they must be durable.
 
 ## Decision
@@ -62,7 +63,7 @@ single self-join.
 ### D: Vector store and embeddings
 
 **Pros:** finds related cards that share no tag.
-**Cons:** needs an embedding model, which breaks the "works with no LLM" rule. It also replaces links
+**Cons:** needs an embedding model, which quizzes would then depend on. It also replaces links
 Tom made on purpose with guesses. Every card is already tagged.
 
 ## Trade-off analysis

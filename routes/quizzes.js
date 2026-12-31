@@ -2,10 +2,9 @@
 
 const express = require('express');
 const { bankStats } = require('../lib/questions/bank');
-const { enrichBank } = require('../lib/questions/enrich');
 const { createQuiz, getQuiz, answerQuestion, finishQuiz } = require('../lib/quizzes');
 
-function quizRoutes({ db, cardSync, callLLM }) {
+function quizRoutes({ db, cardSync }) {
   const router = express.Router();
   // Errors with a `status` are the caller's; the rest go to the app's error handler.
   const route = (handler) => async (req, res, next) => {
@@ -30,22 +29,6 @@ function quizRoutes({ db, cardSync, callLLM }) {
   router.get('/api/questions/stats', route(async (_req, res) => {
     await cardSync.ensureFresh();
     res.json({ questions: bankStats(db) });
-  }));
-
-  let enriching = false;
-  router.post('/api/questions/enrich', route(async (req, res) => {
-    if (enriching) return res.status(409).json({ error: 'Already making questions. Try again in a minute.' });
-    enriching = true;
-    try {
-      await cardSync.ensureFresh();
-      const limit = Math.max(1, Math.min(10, Number(req.body?.limit) || 3));
-      return res.json(await enrichBank(db, { callLLM, limit }));
-    } catch (e) {
-      // 503, not 502: Cloudflare replaces 502 bodies with its own page.
-      return res.status(503).json({ error: `Could not make questions: ${e.message.slice(0, 200)}` });
-    } finally {
-      enriching = false;
-    }
   }));
 
   return router;
