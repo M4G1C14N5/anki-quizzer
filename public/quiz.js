@@ -2,8 +2,8 @@
 // The server grades; this file only shows. Nothing here writes to Anki (see showAnkiReview in app.js).
 
 (function () {
-  const $ = (id) => document.getElementById(id);
   const ui = window.AnkiQuizzer;
+  const { $, h, api, post, plural, deckLabel } = ui;
   const STORAGE_KEY = 'quizzer.openQuiz';
   const TYPE_NAMES = { mc: 'Multiple choice', tf: 'True or false', short: 'Short answer' };
 
@@ -11,59 +11,36 @@
   let index = 0;
   let busy = false;
 
-  const { h } = ui;
-  const post = (path, body = {}) => ui.api(path, { method: 'POST', body: JSON.stringify(body) });
   const remember = (id) => { try { if (id) localStorage.setItem(STORAGE_KEY, id); else localStorage.removeItem(STORAGE_KEY); } catch { /* private mode */ } };
   const remembered = () => { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } };
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-  // --- Setup -------------------------------------------------------------
-
-  const chosenTypes = () => [...document.querySelectorAll('input[name="question-type"]:checked')].map((c) => c.value);
-
-  function updateSetup() {
-    const oneDeck = ui.getSelectedDeck() && ui.getSelectedDeck() !== 'All';
-    // A topic or "all decks" already spans decks.
-    $('quiz-connected-row').classList.toggle('hidden', !oneDeck || Boolean($('quiz-topic').value));
-    $('quiz-count-value').textContent = $('quiz-count').value;
-    $('quiz-start-btn').disabled = busy || !chosenTypes().length;
-    $('quiz-type-hint').classList.toggle('hidden', chosenTypes().length > 0);
-  }
-
-  function showSetupError(message) {
-    $('quiz-start-error').textContent = message;
-    $('quiz-start-error').classList.toggle('hidden', !message);
-  }
+  // --- Starting ----------------------------------------------------------
 
   async function offerResume() {
-    $('quiz-resume').classList.add('hidden');
     const id = remembered();
-    if (!id) return;
+    if (!id) return ui.setOpenWork('quiz');
     try {
-      const saved = await ui.api(`/api/quizzes/${encodeURIComponent(id)}`);
-      if (saved.finishedAt) return remember(null);
+      const saved = await api(`/api/quizzes/${encodeURIComponent(id)}`);
+      if (saved.finishedAt) { remember(null); return ui.setOpenWork('quiz'); }
       const done = saved.questions.filter((q) => q.state === 'answered').length;
-      $('quiz-resume-text').textContent = `You have an open quiz: ${done} of ${saved.questions.length} answered.`;
-      $('quiz-resume').classList.remove('hidden');
+      ui.setOpenWork('quiz', `Your last quiz is still open, ${done} of ${saved.questions.length} answered.`, ui.linkButton('Continue', () => open(saved)));
     } catch (e) {
-      if (e.status === 404) remember(null);
+      if (e.status === 404) { remember(null); ui.setOpenWork('quiz'); }
     }
   }
 
   async function start(scope) {
     if (busy) return;
     busy = true;
-    showSetupError('');
-    updateSetup();
+    ui.showStartError('');
     try {
       open(await post('/api/quizzes', scope));
       remember(quiz.id);
     } catch (e) {
-      ui.showSection('quiz');
-      showSetupError(e.message);
+      ui.showScreen('setup');
+      ui.showStartError(e.message);
     } finally {
       busy = false;
-      updateSetup();
     }
   }
 
@@ -86,7 +63,7 @@
     $('mixed-progress').parentElement.setAttribute('aria-valuenow', Math.round((done / total) * 100));
 
     $('mixed-type').textContent = TYPE_NAMES[q.type];
-    $('mixed-deck').textContent = q.deck;
+    $('mixed-deck').textContent = deckLabel(q.deck);
     $('mixed-via').textContent = q.via ? `From another deck, linked by ${q.via.slice(0, 2).join(' and ')}` : '';
     $('mixed-prompt').textContent = q.prompt;
     $('mixed-code').textContent = q.code || '';
@@ -104,13 +81,13 @@
     const options = q.type === 'mc'
       ? q.options
       : [['true', 'True'], ['false', 'False']].map(([key, text]) => ({ key, text, correct: q.answer === key }));
-    return [h('div', { className: q.type === 'tf' ? 'mc-options tf-options' : 'mc-options' }, ...options.map((o) => {
+    return [h('div', { className: 'choices' }, ...options.map((o) => {
       const answered = q.state === 'answered';
       const mark = !answered ? '' : (o.correct ? ' correct' : (o.key === q.response ? ' incorrect' : ' dim'));
-      const button = h('button', { type: 'button', className: `mc-option${mark}`, disabled: answered },
-        h('span', { className: 'mc-letter' }, q.type === 'tf' ? o.text[0] : o.key),
-        h('span', { className: 'mc-text' }, o.text,
-          answered && o.explanation ? h('span', { className: 'option-note' }, o.explanation) : null));
+      const button = h('button', { type: 'button', className: `choice${mark}`, disabled: answered },
+        h('span', { className: 'choice-key' }, q.type === 'tf' ? o.text[0] : o.key),
+        h('span', { className: 'choice-text' }, o.text,
+          answered && o.explanation ? h('small', {}, o.explanation) : null));
       button.dataset.key = o.key;
       button.addEventListener('click', () => answer({ choice: o.key }));
       return button;
@@ -120,18 +97,18 @@
   function shortAnswer(q) {
     if (q.state !== 'open') {
       return [h('div', { className: 'own-answer' },
-        h('span', { className: 'own-answer-label' }, 'Your answer'),
+        h('p', { className: 'muted' }, 'You answered'),
         h('p', { className: q.skill === 'write-command' ? 'mono' : '' }, q.response || 'No answer given'))];
     }
     const command = q.skill === 'write-command';
     const field = command
-      ? h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, className: 'answer-field mono' })
-      : h('textarea', { rows: 3, className: 'answer-field' });
+      ? h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, className: 'mono' })
+      : h('textarea', { rows: 3 });
     field.id = 'mixed-field';
     const form = h('form', { className: 'answer-form' },
       h('label', { htmlFor: 'mixed-field' }, command ? 'Write the command' : 'Your answer'),
       field,
-      h('button', { type: 'submit', className: 'btn-primary' }, 'Check answer'));
+      h('button', { type: 'submit', className: 'btn btn-main' }, 'Check answer'));
     form.addEventListener('submit', (e) => { e.preventDefault(); answer({ text: field.value }); });
     field.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
@@ -146,24 +123,24 @@
     const out = [];
     if (q.type === 'short') {
       const command = q.skill === 'write-command';
-      out.push(h('div', { className: 'model-answer' },
-        h('span', { className: 'own-answer-label' }, 'Answer from your card'),
-        h('p', { className: command ? 'mono' : '' }, q.answer)));
+      out.push(h('div', {},
+        h('p', { className: 'muted' }, 'Your card says'),
+        h('p', { className: `answer${command ? ' mono' : ''}` }, q.answer)));
       const box = h('input', { type: 'checkbox', id: 'mixed-correct', checked: q.state === 'answered' ? q.correct : q.suggested === true, disabled: q.state === 'answered' });
       out.push(h('label', { className: 'self-check' }, box, h('span', {}, 'I got this right')));
       if (command) {
-        out.push(h('p', { className: 'muted small' }, q.suggested
+        out.push(h('p', { className: 'muted' }, q.suggested
           ? 'Your command matches the card, so this is ticked for you.'
           : 'Your command is not the same as the card. Tick the box if it still works.'));
       }
     } else {
-      out.push(h('p', { className: `mc-feedback ${q.correct ? 'ok' : 'bad'}` }, q.correct ? 'Correct' : 'Not correct'));
+      out.push(h('p', { className: `verdict${q.correct ? ' ok' : ''}` }, q.correct ? 'Right' : 'Not right'));
     }
-    if (q.explanation) out.push(h('p', { className: 'explanation' }, q.explanation));
+    if (q.explanation) out.push(h('p', { className: 'pre-line' }, q.explanation));
     if (q.related?.length) {
-      out.push(h('details', { className: 'related' },
+      out.push(h('details', { className: 'more' },
         h('summary', {}, `Same topic in other decks (${q.related.length})`),
-        h('ul', {}, ...q.related.map((r) => h('li', {}, h('strong', {}, r.deck), ` ${r.front}`)))));
+        h('ul', { className: 'links' }, ...q.related.map((r) => h('li', {}, h('strong', {}, `${deckLabel(r.deck)}: `), r.front)))));
     }
     return out;
   }
@@ -209,7 +186,7 @@
     try {
       const result = await post(`/api/quizzes/${quiz.id}/finish`);
       remember(null);
-      if (!result.answered) return ui.showSection('quiz');
+      if (!result.answered) return ui.showScreen('setup');
       renderResults(result);
     } catch (e) {
       $('mixed-error').textContent = e.message;
@@ -219,30 +196,17 @@
   }
 
   function renderResults(result) {
-    ui.hideAnkiReview();
-    ui.showScreen('results');
-    $('score-big').textContent = `${result.score}%`;
-    ui.setSvgRing($('results-ring-fg'), result.score, 314.16);
     const skipped = result.total - result.answered;
-    $('score-detail').textContent = `${result.correct} of ${plural(result.answered, 'question')} right${skipped ? `, ${skipped} not answered` : ''}`;
-    $('schedule-status').textContent = 'Saved to history.';
-
-    $('breakdown-title').textContent = 'Topics, weakest first';
-    $('breakdown').replaceChildren(h('ul', { className: 'topic-scores' }, ...result.topics.slice(0, 8).map((t) => h('li', {},
-      h('span', {}, t.tag), h('span', { className: 'muted' }, `${t.correct} of ${t.answered}`),
-      h('span', { className: 'bar-track' }, h('span', { className: `bar-fill ${t.correct === t.answered ? 'good' : 'hard'}`, style: `width:${(t.correct / t.answered) * 100}%` }))))));
-
-    $('card-list').replaceChildren(...quiz.questions.filter((q) => q.state === 'answered').map((q) => {
-      const li = h('li', {},
-        h('div', { className: `rating-tag ${q.correct ? 'good' : 'again'}` }, q.correct ? 'Right' : 'Wrong'),
-        h('div', {},
-          h('div', { className: 'q' }, q.prompt),
-          q.code ? h('pre', { className: 'result-code' }, q.code) : null,
-          h('div', { className: 'a' }, answerText(q)),
-          h('div', { className: 'meta-line' }, `${TYPE_NAMES[q.type]}, ${q.deck}`)));
-      li.dataset.cardId = q.card.id;
-      return li;
-    }));
+    ui.showResults({
+      score: result.score,
+      detail: `${result.correct} of ${plural(result.answered, 'question')} right${skipped ? `, ${skipped} not answered` : ''}.`,
+      // Weakest first.
+      topics: result.topics.slice(0, 6).map((t) => h('li', {}, h('span', {}, t.tag),
+        h('span', { className: 'muted' }, `${t.correct} of ${t.answered}`), ui.meter(Math.round((t.correct / t.answered) * 5), 5))),
+      items: quiz.questions.filter((q) => q.state === 'answered').map((q) => ({
+        cardId: q.card.id, ...ui.verdict(q.correct), q: q.prompt, code: q.code, a: answerText(q), where: deckLabel(q.deck),
+      })),
+    });
     ui.showAnkiReview(result.review);
   }
 
@@ -250,22 +214,12 @@
 
   // --- Wiring ------------------------------------------------------------
 
-  $('quiz-start-btn').addEventListener('click', () => start({
-    deck: ui.getSelectedDeck(),
-    tag: $('quiz-topic').value,
-    types: chosenTypes(),
-    count: Number($('quiz-count').value),
-    connected: $('quiz-connected').checked,
-  }));
-  $('quiz-resume-btn').addEventListener('click', async () => {
-    try { open(await ui.api(`/api/quizzes/${encodeURIComponent(remembered())}`)); } catch (e) { showSetupError(e.message); }
+  $('quiz-start-btn').addEventListener('click', () => {
+    const { deck, topic } = ui.getScope();
+    start({ deck, tag: topic, types: ui.chosenTypes(), count: ui.count(), connected: $('quiz-connected').checked });
   });
   $('mixed-next').addEventListener('click', next);
   $('mixed-end').addEventListener('click', finish);
-  $('quiz-topic').addEventListener('change', updateSetup);
-  $('quiz-count').addEventListener('input', updateSetup);
-  for (const c of document.querySelectorAll('input[name="question-type"]')) c.addEventListener('change', updateSetup);
-  document.addEventListener('topicsloaded', updateSetup);
   document.addEventListener('screenchange', (e) => { if (e.detail.screen === 'setup') offerResume(); });
 
   // Letters pick an option; Enter moves on through the focused button.
@@ -278,7 +232,7 @@
     const q = quiz?.questions[index];
     if (!q || q.state !== 'open' || q.type === 'short') return;
     const key = e.key.toUpperCase();
-    const button = [...document.querySelectorAll('#mixed-answer .mc-option')].find((b) => b.querySelector('.mc-letter').textContent === key);
+    const button = [...document.querySelectorAll('#mixed-answer .choice')].find((b) => b.querySelector('.choice-key').textContent === key);
     if (button) { e.preventDefault(); button.click(); }
   });
 

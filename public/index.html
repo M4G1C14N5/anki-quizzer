@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b0f14">
+<meta name="theme-color" content="#12271d">
 <title>Quizzer</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="preload" href="/fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header class="app-header">
-  <div class="header-left">
-    <a href="/" class="brand-logo-link" id="brand-home-link" aria-label="Quizzer Home">
-      <svg class="brand-logo-svg" viewBox="0 0 64 64" width="34" height="34" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<header class="top">
+  <a href="/" class="brand" id="brand-home-link">
+    <svg class="brand-logo-svg" viewBox="0 0 64 64" width="34" height="34" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <rect x="14.5" y="13.5" width="36.5" height="42.5" rx="6" transform="rotate(-10 32.75 34.75)" fill="#FFFFFF" stroke="#111111" stroke-width="3.4"/>
         <g transform="rotate(-6 32 25)">
           <path d="M19.5 22.8 C18.8 13.5 24.5 7 33.2 7 C41.6 7 46.8 12.2 46.4 19.6 C46.1 25.4 42.1 28.4 38.4 31.1 C36.7 32.3 36.1 33.8 36.1 36.2 C36.1 37.6 35 38.4 33.5 38.4 L29.6 38.4 C28.1 38.4 27.1 37.5 27.1 36 C27.1 31.7 28.8 28.8 32.9 25.9 C35.5 24.1 37 22.3 37 19.5 C37 16.5 35 14.8 32.2 14.8 C29.3 14.8 27.6 16.8 27.5 20.6 C27.5 22.1 26.5 23.2 25 23.2 L21.2 23.2 C20.1 23.2 19.6 23.1 19.5 22.8 Z" fill="#4CD21E" stroke="#111111" stroke-width="3.4" stroke-linejoin="round"/>
@@ -23,890 +23,243 @@
         <path d="M12.2 50.8 C15.4 55 21.8 55.2 29.5 55.4 C33.5 55.5 36.6 56.5 38.8 58.2" stroke="#5ED436" stroke-width="2.2" stroke-linecap="round"/>
         <path d="M15.4 47.4 C16.6 49.2 16.8 51.4 15.6 52.8 M21.4 49.7 C22.6 51.5 22.8 53.5 21.6 54.8 M27.8 50.6 C29 52.2 29.2 54.1 28.2 55.3 M33.6 52.2 C34.6 53.6 34.8 55 34 56" stroke="#111111" stroke-width="1.6" stroke-linecap="round"/>
       </svg>
-      <span class="brand-name">Quizzer</span>
-    </a>
-    <div id="header-tutor-context" class="header-tutor-context hidden">
-      <div class="header-ctx-title" id="header-tutor-deck"></div>
-      <div class="header-ctx-sub" id="header-tutor-sub"></div>
-    </div>
-  </div>
-
-  <div class="header-center">
-    <nav class="header-nav" id="header-nav-pills" aria-label="Primary navigation">
-      <button type="button" class="nav-pill active" data-nav="cards">
-        <span class="pill-indicator" aria-hidden="true"></span>
-        <span>Cards</span>
-      </button>
-      <button type="button" class="nav-pill" data-nav="quiz">
-        <span class="pill-indicator" aria-hidden="true"></span>
-        <span>Quiz</span>
-      </button>
-      <button type="button" class="nav-pill" data-nav="tutor">
-        <span class="pill-indicator" aria-hidden="true"></span>
-        <span>Tutor</span>
-      </button>
-      <button type="button" class="nav-pill" data-nav="history">
-        <span class="pill-indicator" aria-hidden="true"></span>
-        <span>History</span>
-      </button>
-    </nav>
-
-    <div class="tutor-steps hidden" id="header-tutor-steps" role="navigation" aria-label="Tutoring progress">
-      <button type="button" class="step-pill" data-tutor-step="setup" id="step-pill-setup">
-        <span class="pill-indicator" aria-hidden="true"></span>
-        <span>Setup</span>
-      </button>
-      <span class="step-connector" aria-hidden="true"></span>
-      <span class="step-pill" data-tutor-step="active" id="step-pill-active">
-        <span class="pill-indicator" aria-hidden="true"></span>
-        <span>Active Tutoring</span>
-      </span>
-      <span class="step-connector" aria-hidden="true"></span>
-      <span class="step-pill" data-tutor-step="review" id="step-pill-review">
-        <span class="pill-indicator" aria-hidden="true"></span>
-        <span>Review &amp; Sync</span>
-      </span>
-    </div>
-  </div>
-
-  <div class="header-right">
-    <div class="connection-pill" id="status" title="AnkiConnect status">
-      <span id="status-dot" class="dot"></span>
-      <span id="status-text" class="status-text">Checking Anki...</span>
-    </div>
-    <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-nav-drawer">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-        <line x1="3" y1="6" x2="21" y2="6"></line>
-        <line x1="3" y1="12" x2="21" y2="12"></line>
-        <line x1="3" y1="18" x2="21" y2="18"></line>
-      </svg>
-    </button>
-  </div>
+    <span>Quizzer</span>
+  </a>
+  <nav class="top-nav" aria-label="Main">
+    <button type="button" class="nav-link active" data-nav="setup">Study</button>
+    <button type="button" class="nav-link" data-nav="history">History</button>
+  </nav>
+  <button type="button" class="anki-state" id="status" title="Check Anki again"><span class="dot" id="status-dot"></span><span id="status-text">Checking Anki</span></button>
 </header>
 
-<!-- Mobile Navigation Drawer -->
-<div id="mobile-nav-drawer" class="mobile-nav-drawer hidden" role="dialog" aria-label="Navigation menu">
-  <button type="button" class="mobile-nav-item active" data-nav="cards">Cards</button>
-  <button type="button" class="mobile-nav-item" data-nav="quiz">Quiz</button>
-  <button type="button" class="mobile-nav-item" data-nav="tutor">Tutor</button>
-  <button type="button" class="mobile-nav-item" data-nav="history">History</button>
-</div>
+<main>
+  <!-- Pick a subject, then how to study it -->
+  <section id="setup" class="screen active" aria-labelledby="subject-title">
+    <div id="open-work" class="open-work"></div>
 
-<!-- Loading overlay  -->
-<div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
-  <div class="loading-card">
-    <div class="spinner" aria-hidden="true"></div>
-    <div class="loading-message" id="loading-message">Loading...</div>
-    <div class="loading-sub muted small" id="loading-sub"></div>
-  </div>
-</div>
+    <h1 id="subject-title" class="lead">What do you want to study?</h1>
+    <div id="deck-list" class="subjects" role="group" aria-label="Deck"><p class="muted">Loading your decks</p></div>
 
-<main id="app-main">
-  <!-- 1. HOME / NEW QUIZ SCREEN -->
-  <section id="setup" class="screen active" aria-label="Study setup">
-    <div class="study-hub-grid">
-      <!-- Column 1: Select Deck -->
-      <aside class="panel col-decks" aria-label="Deck selector">
-        <div class="panel-head">
-          <h2 class="panel-title">SELECT DECK</h2>
-          <button type="button" id="refresh-decks" class="icon-btn" title="Refresh decks and Anki status" aria-label="Refresh decks">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="23 4 23 10 17 10"></polyline>
-              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-            </svg>
-          </button>
-        </div>
+    <div id="topic-list" class="topics" role="group" aria-label="Topic"></div>
 
-        <div class="search-box">
-          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input type="search" id="deck-search" placeholder="Search decks..." aria-label="Search decks">
-        </div>
-
-        <!-- Hidden synced select for compatibility -->
-        <select id="deck-select" class="sr-only" aria-hidden="true" tabindex="-1">
-          <option value="All">All decks</option>
-        </select>
-
-        <div class="deck-list" id="deck-list" role="listbox" aria-label="Anki decks">
-          <div class="deck-skeleton muted small">Loading decks from Anki...</div>
-        </div>
-
-        <div class="anki-footer-block">
-          <div class="anki-footer-stats" id="anki-footer-stats">Connecting to Anki...</div>
-          <details class="meta-details">
-            <summary>Connection details</summary>
-            <pre id="health-pre">loading...</pre>
-          </details>
-        </div>
-      </aside>
-
-      <!-- Column 2: Choose Study Mode & Configure -->
-      <div class="panel col-config">
-        <div class="panel-head">
-          <h2 class="panel-title" id="config-title">Cards</h2>
-          <button type="button" class="mobile-deck-chip" id="mobile-deck-chip" aria-label="Change selected deck">
-            <span class="muted">Deck:</span>
-            <strong id="mobile-deck-chip-name">All decks</strong>
-          </button>
-        </div>
-
-        <!-- Flash Cards Configuration -->
-        <div id="daily-options" class="config-box">
-          <div class="param-group">
-            <label for="cards-topic" class="field-eyebrow">Topic</label>
-            <select id="cards-topic" class="styled-select"><option value="">All topics</option></select>
-          </div>
-          <div class="param-group">
-            <div class="param-label-row">
-              <label for="count-slider" class="field-eyebrow">How many</label>
-              <span class="count-readout"><output id="count-value">10</output> cards</span>
-            </div>
-            <div class="slider-wrap">
-              <input type="range" id="count-slider" min="1" max="20" value="10">
-            </div>
-          </div>
-
-          <div class="config-cta" id="quiz-start-actions">
-            <button type="button" id="start-btn" class="btn-primary w-full" disabled>Start cards</button>
-          </div>
-        </div>
-
-        <!-- The cards of the chosen deck and topic -->
-        <div id="cards-browser" class="cards-browser">
-          <div class="cards-browser-head">
-            <h3 id="cards-summary" class="dash-heading" role="status"></h3>
-            <input type="search" id="cards-search" class="cards-search" placeholder="Search these cards" aria-label="Search these cards">
-          </div>
-          <p id="cards-stale" class="muted small hidden">Anki can't be reached, so this is the last saved copy.</p>
-          <div id="cards-list" class="browse-list"></div>
-        </div>
-
-        <!-- Quiz Configuration -->
-        <div id="quiz-options" class="config-box hidden">
-          <div id="quiz-resume" class="tutor-banner info hidden" role="status">
-            <span id="quiz-resume-text"></span>
-            <button type="button" id="quiz-resume-btn" class="btn-secondary btn-sm">Resume</button>
-          </div>
-
-          <div class="param-group">
-            <label for="quiz-topic" class="field-eyebrow">Topic</label>
-            <select id="quiz-topic" class="styled-select"><option value="">All topics</option></select>
-          </div>
-
-          <fieldset class="param-group plain-fieldset">
-            <legend class="field-eyebrow">Question types</legend>
-            <div class="type-grid">
-              <label class="check-row"><input type="checkbox" name="question-type" value="mc" checked><span>Multiple choice</span></label>
-              <label class="check-row"><input type="checkbox" name="question-type" value="tf" checked><span>True or false</span></label>
-              <label class="check-row"><input type="checkbox" name="question-type" value="short" checked><span>Short answer</span></label>
-            </div>
-            <p id="quiz-type-hint" class="muted small hidden">Pick at least one type.</p>
+    <div id="study" class="study">
+      <p id="scope-line" class="scope-line" role="status"></p>
+      <div class="ways">
+        <button type="button" id="quiz-start-btn" class="btn btn-main" disabled>Quiz me</button>
+        <button type="button" id="start-btn" class="btn" disabled>Go through the cards</button>
+        <button type="button" id="start-tutor-btn" class="btn" disabled>Learn with Socrates</button>
+      </div>
+      <p id="start-error" class="note bad hidden" role="alert"></p>
+      <details class="options" id="options">
+        <summary><span id="options-line"></span> <span class="link">Change</span></summary>
+        <div class="options-body">
+          <label class="option-line" for="count">How many <input type="range" id="count" min="3" max="30" value="10"> <output id="count-value" for="count">10</output></label>
+          <fieldset class="option-line">
+            <legend>Questions</legend>
+            <label><input type="checkbox" name="question-type" value="mc" checked> Multiple choice</label>
+            <label><input type="checkbox" name="question-type" value="tf" checked> True or false</label>
+            <label><input type="checkbox" name="question-type" value="short" checked> Short answer</label>
           </fieldset>
-
-          <div class="param-group">
-            <div class="param-label-row">
-              <label for="quiz-count" class="field-eyebrow">Questions</label>
-              <output class="count-readout" id="quiz-count-value" for="quiz-count">10</output>
-            </div>
-            <input type="range" id="quiz-count" min="3" max="30" value="10">
-          </div>
-
-          <label class="check-row" id="quiz-connected-row">
-            <input type="checkbox" id="quiz-connected" checked>
-            <span>Mix in linked cards from other decks</span>
-          </label>
-
-          <div id="quiz-start-error" class="tutor-banner bad hidden" role="alert"></div>
-          <div class="config-cta"><button type="button" id="quiz-start-btn" class="btn-primary w-full">Start quiz</button></div>
+          <label class="option-line" id="quiz-connected-row"><input type="checkbox" id="quiz-connected" checked> Mix in linked cards from other decks</label>
+          <fieldset class="option-line">
+            <legend>Socrates teaches until</legend>
+            <label><input type="radio" name="tutor-target" value="4" checked> you can explain it without hints</label>
+            <label><input type="radio" name="tutor-target" value="5"> you can handle the edge cases too</label>
+          </fieldset>
+          <fieldset class="option-line">
+            <legend>Socrates runs on</legend>
+            <label><input type="radio" name="tutor-harness" value="claude" checked> Claude</label>
+            <label><input type="radio" name="tutor-harness" value="agy"> Agy (you approve it first)</label>
+          </fieldset>
         </div>
-
-        <!-- Socratic Tutor Configuration -->
-        <div id="tutor-options" class="config-box hidden">
-          <div id="tutor-unconfigured" class="tutor-banner warn hidden" role="status">
-            <strong>Tutor channel not configured.</strong>
-            <span>Set <code>MC_API_URL</code> and <code>MC_TUTOR_SECRET</code> on the server to enable Socratic tutoring.</span>
-          </div>
-
-          <div id="tutor-rejoin-banner" class="tutor-banner info hidden" role="status">
-            <div class="tutor-banner-text">
-              <strong>Active tutoring session found</strong>
-              <span id="tutor-rejoin-label" class="muted small"></span>
-            </div>
-            <div class="tutor-banner-actions">
-              <button type="button" id="tutor-rejoin-btn" class="btn-primary btn-sm">Rejoin session</button>
-              <button type="button" id="tutor-dismiss-rejoin-btn" class="btn-secondary btn-sm">Dismiss</button>
-            </div>
-          </div>
-
-          <!-- Hidden synced select for tutor.js -->
-          <div class="sr-only">
-            <select id="tutor-deck-select" aria-label="Tutor deck"></select>
-            <button type="button" id="tutor-refresh-decks">Refresh</button>
-          </div>
-
-          <div class="param-group">
-            <label for="tutor-tag-select" class="field-eyebrow">TAG FILTER</label>
-            <select id="tutor-tag-select" class="styled-select" aria-label="Tutor tag filter" disabled>
-              <option value="">All tags in deck</option>
-            </select>
-            <div id="tutor-preview-line" class="tutor-preview muted small" aria-live="polite"></div>
-          </div>
-
-          <div class="param-group">
-            <span class="field-eyebrow">TARGET MASTERY</span>
-            <div class="segmented-grid">
-              <label class="seg-option">
-                <input type="radio" name="tutor-target" value="4" checked>
-                <span class="seg-card">
-                  <strong>Level 4: Independent</strong>
-                  <span>Solve &amp; explain concepts without hints</span>
-                </span>
-              </label>
-              <label class="seg-option">
-                <input type="radio" name="tutor-target" value="5">
-                <span class="seg-card">
-                  <strong>Level 5: Full Mastery</strong>
-                  <span>Handle edge cases, adversarial checks, and teach it</span>
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <div class="param-group">
-            <span class="field-eyebrow">AI TUTOR HARNESS</span>
-            <div class="segmented-grid">
-              <label class="seg-option">
-                <input type="radio" name="tutor-harness" value="claude" checked>
-                <span class="seg-card">
-                  <strong>Claude</strong>
-                  <span>Continuous dialog, instant approval</span>
-                </span>
-              </label>
-              <label class="seg-option">
-                <input type="radio" name="tutor-harness" value="agy">
-                <span class="seg-card">
-                  <strong>Agy</strong>
-                  <span>Requires approval in Mission Control (#alerts)</span>
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <div id="tutor-start-error" class="tutor-banner bad hidden" role="alert"></div>
-
-          <div class="config-cta">
-            <button type="button" id="start-tutor-btn" class="btn-primary w-full" disabled>Launch Socratic Tutor &rarr;</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Column 3: Your Study Dashboard -->
-      <aside class="panel col-dashboard" aria-label="Study dashboard">
-        <div class="panel-head">
-          <h2 class="panel-title">YOUR STUDY DASHBOARD</h2>
-        </div>
-
-        <div class="dash-section">
-          <h3 class="dash-heading">Today's Activity</h3>
-          <div class="dash-ring-card">
-            <div class="mini-ring-wrap" aria-hidden="true">
-              <svg viewBox="0 0 44 44" class="ring-svg">
-                <circle class="ring-track" cx="22" cy="22" r="18"></circle>
-                <circle class="ring-fill" id="dash-today-ring" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="113.1"></circle>
-              </svg>
-            </div>
-            <div class="dash-ring-info">
-              <strong id="dash-today-title">0 drills today</strong>
-              <span class="muted small" id="dash-today-sub">Finish a session to track progress</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="dash-section">
-          <div class="dash-section-head">
-            <h3 class="dash-heading">Recent Performance</h3>
-            <button type="button" class="link-btn" id="dash-all-history-btn">View all</button>
-          </div>
-          <div class="dash-recent-list" id="dash-recent-list">
-            <div class="dash-empty muted small">Loading history...</div>
-          </div>
-        </div>
-
-        <div class="dash-section hidden" id="dash-resume-section">
-          <h3 class="dash-heading">Quick Resume</h3>
-          <button type="button" class="dash-resume-card" id="dash-resume-btn">
-            <strong id="dash-resume-title">Resume tutoring session?</strong>
-            <span class="muted small" id="dash-resume-sub"></span>
-          </button>
-        </div>
-      </aside>
+      </details>
     </div>
+
+    <section id="cards-browser" class="under" aria-labelledby="cards-title">
+      <div class="under-head">
+        <h2 id="cards-title">The cards</h2>
+        <input type="search" id="cards-search" placeholder="Search these cards" aria-label="Search these cards">
+      </div>
+      <p id="cards-stale" class="note hidden">Anki can't be reached, so this is the last saved copy.</p>
+      <p id="cards-empty" class="muted hidden" role="status"></p>
+      <div id="cards-list" class="rows"></div>
+      <button type="button" id="cards-more" class="link hidden"></button>
+    </section>
+
+    <section class="under" id="recent" aria-labelledby="recent-title">
+      <h2 id="recent-title">Lately</h2>
+      <div id="recent-list" class="rows"></div>
+    </section>
   </section>
 
-  <!-- 2. FLASH CARDS ACTIVE SCREEN -->
-  <section id="quiz" class="screen" aria-label="Flash cards drill">
-    <!-- Mobile Compact Header Strip -->
-    <div class="fc-mobile-bar">
-      <div class="fc-mobile-top">
-        <div>
-          <strong id="fc-mobile-title">Flash Cards</strong>
-          <div class="muted small" id="fc-mobile-meta">Card 1 of 1 · 00:00</div>
-        </div>
-        <button type="button" class="btn-secondary btn-sm fc-end-trigger">End Quiz</button>
-      </div>
-      <div class="linear-progress"><div class="linear-progress-fill" id="fc-mobile-progress"></div></div>
+  <!-- Cards from memory -->
+  <section id="quiz" class="screen focus" aria-label="Cards">
+    <div class="focus-top">
+      <span id="fc-count"></span>
+      <button type="button" id="end-quiz" class="link">Stop</button>
     </div>
-
-    <div class="flashcard-grid">
-      <!-- Left Column: Current Drill & Hotkeys -->
-      <aside class="fc-left">
-        <div class="panel">
-          <div class="panel-head">
-            <h2 class="panel-title">CURRENT CARDS</h2>
-          </div>
-          <div class="drill-title" id="fc-drill-title">Deck (Recall Mode)</div>
-
-          <div class="drill-ring-row">
-            <div class="ring-medium-wrap" aria-hidden="true">
-              <svg viewBox="0 0 64 64" class="ring-svg">
-                <circle class="ring-track" cx="32" cy="32" r="26"></circle>
-                <circle class="ring-fill" id="fc-ring-progress" cx="32" cy="32" r="26" stroke-dasharray="163.36" stroke-dashoffset="163.36"></circle>
-              </svg>
-            </div>
-            <div class="drill-ring-meta">
-              <strong id="fc-ring-count">0 / 0 Cards</strong>
-              <span class="muted small" id="fc-ring-pct">0% complete</span>
-              <span class="timer-mono muted small" id="fc-timer">00:00 elapsed</span>
-            </div>
-          </div>
-
-          <div class="queue-section">
-            <h3 class="dash-heading">Card Queue</h3>
-            <ul class="card-queue" id="fc-queue-list"></ul>
-          </div>
-        </div>
-
-        <div class="panel hotkeys-panel">
-          <div class="panel-head">
-            <h2 class="panel-title">HOTKEYS CHEATSHEET</h2>
-          </div>
-          <div id="hotkeys-recall" class="hotkeys-list">
-            <div class="hotkey-row"><kbd>Space</kbd> <span>&rarr; Reveal Answer</span></div>
-            <div class="hotkey-row"><kbd>1</kbd> <span>&rarr; Again</span> <span class="hotkey-sep">|</span> <kbd>2</kbd> <span>&rarr; Hard</span></div>
-            <div class="hotkey-row"><kbd>3</kbd> <span>&rarr; Good</span> <span class="hotkey-sep">|</span> <kbd>4</kbd> <span>&rarr; Easy</span></div>
-            <div class="hotkey-row"><kbd>Esc</kbd> <span>&rarr; End Drill</span></div>
-          </div>
-        </div>
-      </aside>
-
-      <!-- Center Column: Flashcard Canvas -->
-      <div class="fc-center">
-        <div class="fc-canvas-top">
-          <div class="fc-card-counter">
-            CARD <span id="q-index">0</span> OF <span id="q-total">0</span>
-            <span class="meta-dot">&middot;</span>
-            <span id="deck-label">DECK</span>
-          </div>
-          <button id="end-quiz" class="btn-secondary btn-sm fc-end-trigger" type="button">End Quiz</button>
-        </div>
-
-        <article class="panel fc-card-shell">
-          <div class="fc-section fc-question-box">
-            <span class="field-eyebrow">QUESTION</span>
-            <div class="card-side front" id="card-front"></div>
-          </div>
-
-          <div class="fc-section fc-answer-box hidden" id="card-back-wrap">
-            <span class="field-eyebrow accent-label">ANSWER</span>
-            <div class="card-side back" id="card-back"></div>
-          </div>
-
-        </article>
-
-        <!-- Reveal prompt (before answer shown in recall mode) -->
-        <div class="panel fc-reveal-shell" id="quiz-actions">
-          <button id="show-answer" class="btn-primary w-full" type="button">Show Answer [Space]</button>
-        </div>
-
-        <!-- Rating drawer (after answer revealed in recall mode) -->
-        <div class="panel fc-rate-shell hidden" id="rate-actions">
-          <div class="field-eyebrow">How well did you know it?</div>
-          <div class="rating-grid">
-            <button type="button" class="rate-btn again" data-rating="again">
-              <span class="rate-top">1 &middot; Again</span>
-              <span class="rate-sub">Short interval</span>
-            </button>
-            <button type="button" class="rate-btn hard" data-rating="hard">
-              <span class="rate-top">2 &middot; Hard</span>
-              <span class="rate-sub">Slight review</span>
-            </button>
-            <button type="button" class="rate-btn good" data-rating="good">
-              <span class="rate-top">3 &middot; Good</span>
-              <span class="rate-sub">Normal interval</span>
-            </button>
-            <button type="button" class="rate-btn easy" data-rating="easy">
-              <span class="rate-top">4 &middot; Easy</span>
-              <span class="rate-sub">Long interval</span>
-            </button>
-          </div>
-          <p class="rate-hint muted small">Press 1-4 on your keyboard or click a rating above to load next card.</p>
-        </div>
+    <div class="progress"><div id="fc-progress"></div></div>
+    <p class="from" id="deck-label"></p>
+    <div class="prompt" id="card-front"></div>
+    <div class="reveal hidden" id="card-back-wrap"><div class="answer" id="card-back"></div></div>
+    <div id="quiz-actions"><button id="show-answer" class="btn btn-main" type="button">Show the answer</button></div>
+    <div id="rate-actions" class="hidden">
+      <p class="muted" id="rate-title">How well did you know it?</p>
+      <div class="ratings" role="group" aria-labelledby="rate-title">
+        <button type="button" class="rate-btn again" data-rating="again">Again</button>
+        <button type="button" class="rate-btn hard" data-rating="hard">Hard</button>
+        <button type="button" class="rate-btn good" data-rating="good">Good</button>
+        <button type="button" class="rate-btn easy" data-rating="easy">Easy</button>
       </div>
-
-      <!-- Right Column: Real Card & Session Metrics -->
-      <aside class="fc-right">
-        <div class="panel">
-          <div class="panel-head">
-            <h2 class="panel-title">CARD &amp; SESSION METRICS</h2>
-          </div>
-          <div class="metrics-stack">
-            <div class="metric-item">
-              <span class="metric-label">Card Ease</span>
-              <strong class="metric-value" id="fc-metric-ease">--</strong>
-            </div>
-            <div class="metric-item">
-              <span class="metric-label">Current Interval</span>
-              <strong class="metric-value" id="fc-metric-interval">--</strong>
-            </div>
-            <div class="metric-item">
-              <span class="metric-label">Due in Deck</span>
-              <strong class="metric-value" id="fc-metric-due">--</strong>
-            </div>
-            <div class="metric-item">
-              <span class="metric-label">Session Accuracy</span>
-              <strong class="metric-value accent-text" id="fc-metric-acc">--</strong>
-            </div>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head">
-            <h2 class="panel-title">SESSION BREAKDOWN</h2>
-          </div>
-          <div id="fc-breakdown-bars" class="breakdown-bars"></div>
-          <div class="pace-footer muted small" id="fc-pace-line">Answer cards to see session pace.</div>
-        </div>
-      </aside>
     </div>
+    <p class="keys">Space shows the answer, 1 to 4 rates it, Esc stops.</p>
   </section>
 
-  <!-- 3. QUIZ SCREEN -->
-  <section id="mixed" class="screen" aria-label="Quiz">
-    <div class="mixed-shell">
-      <div class="mixed-top">
-        <strong id="mixed-count"></strong>
-        <button type="button" id="mixed-end" class="btn-secondary btn-sm">End quiz</button>
-      </div>
-      <div class="linear-progress" role="progressbar" aria-label="Questions answered" aria-valuemin="0" aria-valuemax="100">
-        <div class="linear-progress-fill" id="mixed-progress"></div>
-      </div>
-      <article class="panel mixed-card">
-        <div class="mixed-meta"><span id="mixed-type" class="mini-pill"></span><span id="mixed-deck" class="mini-pill"></span><span id="mixed-via" class="mixed-via"></span></div>
-        <h2 id="mixed-prompt" class="mixed-prompt" tabindex="-1"></h2>
-        <pre id="mixed-code" class="mixed-code hidden"></pre>
-        <div id="mixed-answer"></div>
-        <div id="mixed-feedback" class="mixed-feedback" aria-live="polite"></div>
-        <p id="mixed-error" class="mixed-error" role="alert"></p>
-        <button type="button" id="mixed-next" class="btn-primary mixed-next hidden"></button>
-      </article>
+  <!-- Quiz -->
+  <section id="mixed" class="screen focus" aria-label="Quiz">
+    <div class="focus-top">
+      <span id="mixed-count"></span>
+      <button type="button" id="mixed-end" class="link">Stop</button>
     </div>
+    <div class="progress" role="progressbar" aria-label="Questions answered" aria-valuemin="0" aria-valuemax="100"><div id="mixed-progress"></div></div>
+    <p class="from"><span id="mixed-type"></span> <span id="mixed-deck"></span> <span id="mixed-via"></span></p>
+    <h2 id="mixed-prompt" class="prompt" tabindex="-1"></h2>
+    <pre id="mixed-code" class="code hidden"></pre>
+    <div id="mixed-answer"></div>
+    <div id="mixed-feedback" class="feedback" aria-live="polite"></div>
+    <p id="mixed-error" class="note bad" role="alert"></p>
+    <button type="button" id="mixed-next" class="btn btn-main hidden"></button>
   </section>
 
-  <!-- 4. SOCRATIC TUTOR SCREEN (ACTIVE + REVIEW & SYNC) -->
-  <section id="tutor" class="screen" aria-label="Socratic tutoring session">
-    <!-- Mobile Compact Summary Bar (Active Tutoring) -->
-    <div class="tutor-mobile-bar" id="tutor-mobile-bar">
-      <div class="tutor-mobile-left">
-        <strong id="tutor-mobile-title">Tutoring session</strong>
-        <div class="tutor-mobile-pills">
-          <span class="mini-pill" id="tutor-mobile-target">Target 4/5</span>
-          <span class="mini-pill" id="tutor-mobile-harness">Claude</span>
-          <span class="mini-pill accent-pill" id="tutor-mobile-turn">Turn 1</span>
-        </div>
-      </div>
-      <button type="button" class="tutor-mobile-skill-btn" id="tutor-mobile-skill-btn" aria-label="Jump to Skill Map">
-        <svg viewBox="0 0 40 40" class="ring-svg ring-xs" aria-hidden="true">
-          <circle class="ring-track" cx="20" cy="20" r="15"></circle>
-          <circle class="ring-fill" id="tutor-mobile-ring" cx="20" cy="20" r="15" stroke-dasharray="94.25" stroke-dashoffset="94.25"></circle>
-        </svg>
-        <span class="tutor-mobile-skill-meta">
-          <strong id="tutor-mobile-pct">--</strong>
-          <span>Skill Map</span>
-        </span>
-      </button>
+  <!-- Learning with Socrates, then what to save from it -->
+  <section id="tutor" class="screen focus" aria-label="Learning with Socrates">
+    <div class="focus-top">
+      <span><strong id="tutor-title"></strong> <span id="tutor-state-text" class="muted" role="status"></span></span>
+      <button type="button" id="tutor-leave-btn" class="link">Back</button>
+    </div>
+    <p id="tutor-poll-error" class="note hidden" role="status"></p>
+    <div id="tutor-stalled-banner" class="note hidden" role="alert">
+      <strong id="tutor-stalled-title"></strong> <span id="tutor-stalled-desc"></span>
+      <button type="button" id="tutor-stalled-retry-btn" class="link">Check now</button>
+      <a id="tutor-stalled-mc-link" class="link" href="#" target="_blank" rel="noopener noreferrer">Open Mission Control</a>
+    </div>
+    <div id="tutor-error-banner" class="note bad hidden" role="alert">
+      <strong id="tutor-error-title"></strong> <span id="tutor-error-desc"></span>
+      <button type="button" id="tutor-resume-poll-btn" class="link">Check again</button>
+      <a id="tutor-error-mc-link" class="link" href="#" target="_blank" rel="noopener noreferrer">Open Mission Control</a>
     </div>
 
-    <!-- Status / Error / Stalled Banners -->
-    <div id="tutor-poll-error" class="tutor-banner warn hidden" role="status" aria-live="polite"></div>
-
-    <div id="tutor-stalled-banner" class="tutor-banner warn hidden" role="alert">
-      <div class="tutor-banner-text">
-        <strong id="tutor-stalled-title">Socrates is taking longer than usual</strong>
-        <span id="tutor-stalled-desc" class="muted small"></span>
+    <div id="tutor-active-workspace">
+      <div id="tutor-startup-panel" role="status" aria-live="polite">
+        <h2 id="tutor-startup-heading" class="prompt"></h2>
+        <p id="tutor-startup-desc" class="muted"></p>
+        <p id="tutor-startup-elapsed" class="muted"></p>
+        <p id="tutor-approval-actions" class="hidden"><a id="tutor-approval-mc-link" class="btn btn-main" href="#" target="_blank" rel="noopener noreferrer">Approve in Mission Control</a></p>
       </div>
-      <div class="tutor-banner-actions">
-        <button type="button" id="tutor-stalled-retry-btn" class="btn-secondary btn-sm">Retry poll</button>
-        <a id="tutor-stalled-mc-link" class="btn-link" href="#" target="_blank" rel="noopener noreferrer">Open Mission Control</a>
-      </div>
-    </div>
-
-    <div id="tutor-error-banner" class="tutor-banner bad hidden" role="alert">
-      <div class="tutor-banner-text">
-        <strong id="tutor-error-title">Session interrupted</strong>
-        <span id="tutor-error-desc" class="muted small"></span>
-      </div>
-      <div class="tutor-banner-actions">
-        <button type="button" id="tutor-resume-poll-btn" class="btn-primary btn-sm">Check again</button>
-        <a id="tutor-error-mc-link" class="btn-link" href="#" target="_blank" rel="noopener noreferrer">Open Mission Control</a>
-        <button type="button" id="tutor-error-setup-btn" class="btn-secondary btn-sm">Back to setup</button>
-      </div>
-    </div>
-
-    <!-- ACTIVE TUTORING 3-COLUMN WORKSPACE -->
-    <div id="tutor-active-workspace" class="tutor-studio-grid">
-      <!-- Left Column: Session Timer, Target, Controls & Previous Turns -->
-      <aside class="studio-left">
-        <div class="panel">
-          <div class="panel-head">
-            <h2 class="panel-title">CURRENT SESSION</h2>
-            <span class="tutor-state-pill" id="tutor-state-pill" role="status" aria-live="polite">
-              <span class="dot" id="tutor-state-dot" aria-hidden="true"></span>
-              <span id="tutor-state-text">Starting...</span>
-            </span>
-          </div>
-
-          <div class="session-timer-block">
-            <div class="session-timer-big" id="tutor-elapsed-big">00:00 elapsed</div>
-            <div class="muted small" id="tutor-turn-meta">Starting session</div>
-          </div>
-
-          <div class="target-block">
-            <span class="muted small">Active Target</span>
-            <strong id="tutor-target-title">Level 4 (Independent)</strong>
-            <span class="muted small" id="tutor-target-desc">Solve and explain concepts without hints</span>
-          </div>
-
-          <div class="quick-controls-grid" role="group" aria-label="Tutor controls">
-            <button type="button" class="btn-tool btn-tool-hint" data-tutor-cmd="hint">
-              <span aria-hidden="true">💡</span> Ask for Hint
-            </button>
-            <button type="button" class="btn-tool" data-tutor-cmd="easier">
-              <span aria-hidden="true">📉</span> Make Easier
-            </button>
-            <button type="button" class="btn-tool" data-tutor-cmd="harder">
-              <span aria-hidden="true">📈</span> Challenge Me
-            </button>
-            <button type="button" class="btn-tool" data-tutor-cmd="just tell me">
-              <span aria-hidden="true">❓</span> Just Tell Me
-            </button>
-          </div>
-
-          <button type="button" class="btn-danger-outline w-full" data-tutor-cmd="I would like to wrap up and finish the session now.">
-            Finish &amp; Review Session
-          </button>
-
-          <button type="button" id="tutor-leave-btn" class="btn-text-muted w-full">Back to Setup</button>
+      <div id="tutor-chat-panel" class="hidden">
+        <div id="tutor-current-question" class="prompt prose" aria-live="polite"></div>
+        <div id="tutor-pending-reply" class="own-answer hidden" role="status">
+          <p id="tutor-student-last-text" class="pre-line"></p>
+          <p id="tutor-thinking-text" class="muted">Socrates is thinking</p>
         </div>
-
-        <div class="panel desktop-history-panel" id="tutor-desktop-history-card">
-          <div class="panel-head">
-            <h2 class="panel-title">PREVIOUS TURNS (<span id="tutor-desktop-history-count">0</span>)</h2>
-          </div>
-          <div id="tutor-desktop-history-list" class="desktop-history-list">
-            <div class="muted small">Earlier turns will appear here as the dialogue progresses.</div>
-          </div>
-        </div>
-      </aside>
-
-      <!-- Center Column: Startup / Live Question / Editor -->
-      <div class="studio-center">
-        <!-- Startup / waiting state -->
-        <div id="tutor-startup-panel" class="panel tutor-startup" role="status" aria-live="polite">
-          <div class="spinner" id="tutor-startup-spinner" aria-hidden="true"></div>
-          <h3 id="tutor-startup-heading">Starting tutor...</h3>
-          <p id="tutor-startup-desc" class="muted">Launching Socrates and loading your cards. CLI startup usually takes 15 to 45 seconds.</p>
-          <div class="tutor-startup-meta muted small">
-            <span id="tutor-startup-elapsed">0:00 elapsed</span>
-            <span id="tutor-startup-task-id"></span>
-          </div>
-          <div id="tutor-approval-actions" class="actions hidden">
-            <a id="tutor-approval-mc-link" class="btn-primary" href="#" target="_blank" rel="noopener noreferrer">Open Mission Control to approve</a>
-          </div>
-        </div>
-
-        <!-- Live Chat Panel -->
-        <div id="tutor-chat-panel" class="hidden">
-          <!-- Mobile collapsible previous turns -->
-          <details id="tutor-history-details" class="tutor-history-mobile hidden">
-            <summary id="tutor-history-summary">Previous turns (0)</summary>
-            <div id="tutor-history-list" class="tutor-history-list"></div>
-          </details>
-
-          <!-- Socrates Live Question Card -->
-          <article class="panel socrates-prompt-card" aria-live="polite">
-            <div class="socrates-header">
-              <div class="socrates-identity">
-                <span class="socrates-avatar" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="4" y="7" width="16" height="12" rx="3"></rect>
-                    <path d="M12 3v4"></path>
-                    <circle cx="9" cy="13" r="1.2" fill="#111111"></circle>
-                    <circle cx="15" cy="13" r="1.2" fill="#111111"></circle>
-                  </svg>
-                </span>
-                <div>
-                  <strong class="socrates-name">Socrates (<span id="tutor-harness-label">Claude</span>) &middot; Live Question</strong>
-                  <span class="muted small socrates-time" id="tutor-question-time"></span>
-                </div>
-              </div>
-              <span class="badge-focus hidden" id="tutor-focus-badge"></span>
+        <div id="tutor-input-area">
+          <form id="tutor-answer-form" class="answer-form">
+            <label for="tutor-answer-input" class="sr-only">Your answer</label>
+            <textarea id="tutor-answer-input" rows="4" maxlength="8000" placeholder="Your answer"></textarea>
+            <p id="tutor-send-error" class="note bad hidden" role="alert"></p>
+            <div class="form-foot">
+              <button type="submit" id="tutor-send-btn" class="btn btn-main">Send answer</button>
+              <button type="button" class="link" id="tutor-insert-code-btn">Add code</button>
             </div>
-            <div id="tutor-current-question" class="tutor-markdown"></div>
-          </article>
-
-          <!-- Pending reply indicator -->
-          <div id="tutor-pending-reply" class="tutor-pending-reply hidden" role="status" aria-live="polite">
-            <div class="tutor-student-bubble">
-              <div class="tutor-msg-head">
-                <span class="tutor-role-label student">You</span>
-                <span class="muted small" id="tutor-student-time"></span>
-              </div>
-              <div id="tutor-student-last-text" class="tutor-student-text"></div>
-            </div>
-            <div class="tutor-thinking-row muted small">
-              <span class="mini-spinner" aria-hidden="true"></span>
-              <span id="tutor-thinking-text">Socrates is thinking...</span>
-            </div>
-          </div>
-
-          <!-- Mobile horizontal command strip -->
-          <div id="tutor-input-area" class="tutor-input-area">
-            <div class="tutor-mobile-cmds" role="group" aria-label="Quick tutor commands">
-              <button type="button" class="cmd-chip" data-tutor-cmd="hint">💡 Hint</button>
-              <button type="button" class="cmd-chip" data-tutor-cmd="easier">📉 Easier</button>
-              <button type="button" class="cmd-chip" data-tutor-cmd="harder">📈 Challenge</button>
-              <button type="button" class="cmd-chip" data-tutor-cmd="just tell me">❓ Just Tell Me</button>
-              <button type="button" class="cmd-chip cmd-chip-danger" data-tutor-cmd="I would like to wrap up and finish the session now.">🏁 Wrap Up</button>
-            </div>
-
-            <form id="tutor-answer-form" class="panel editor-panel">
-              <label for="tutor-answer-input" class="sr-only">Your answer</label>
-              <textarea id="tutor-answer-input" rows="5" maxlength="8000" placeholder="Type your explanation or code here... (Ctrl+Enter to send)"></textarea>
-              <div id="tutor-send-error" class="tutor-send-error hidden" role="alert"></div>
-              <div class="editor-footer">
-                <div class="editor-tools">
-                  <button type="button" class="fmt-pill" id="tutor-insert-code-btn" title="Insert code block">&lt;/&gt; Code</button>
-                  <span class="muted small editor-hint" id="tutor-answer-hint">Ctrl+Enter to send</span>
-                </div>
-                <button type="submit" id="tutor-send-btn" class="btn-primary">Submit Answer [Ctrl+Enter] &rarr;</button>
-              </div>
-            </form>
+          </form>
+          <div class="asks" role="group" aria-label="Ask Socrates">
+            <button type="button" class="link" data-tutor-cmd="hint">Give me a hint</button>
+            <button type="button" class="link" data-tutor-cmd="easier">Easier</button>
+            <button type="button" class="link" data-tutor-cmd="harder">Harder</button>
+            <button type="button" class="link" data-tutor-cmd="just tell me">Just tell me</button>
+            <button type="button" class="link" data-tutor-cmd="I would like to wrap up and finish the session now.">Finish</button>
           </div>
         </div>
-      </div>
-
-      <!-- Right Column: Live Skill Matrix -->
-      <aside class="panel studio-right" id="tutor-skill-sidebar" aria-label="Live skill matrix">
-        <div class="panel-head">
-          <h2 class="panel-title">LIVE SKILL MATRIX</h2>
-        </div>
-
-        <div class="skill-gauge-block">
-          <div class="ring-large-wrap">
-            <svg viewBox="0 0 120 120" class="ring-svg" aria-hidden="true">
-              <circle class="ring-track-lg" cx="60" cy="60" r="50"></circle>
-              <circle class="ring-fill-lg" id="skill-ring-fg" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"></circle>
-            </svg>
-            <div class="ring-center-text">
-              <strong id="skill-map-overall">--</strong>
-              <span class="muted small">Session Progress</span>
-            </div>
-          </div>
-        </div>
-
-        <p class="muted small skill-empty-msg" id="skill-map-empty">Skill map will appear after Socrates completes the diagnostic.</p>
-        <ul class="skill-matrix-list" id="skill-map-list"></ul>
-
-        <details class="skill-map-ascii-wrap hidden" id="skill-map-ascii-wrap">
-          <summary>ASCII view</summary>
-          <pre class="skill-map-ascii" id="skill-map-ascii"></pre>
+        <details id="tutor-history-details" class="more hidden">
+          <summary id="tutor-history-summary"></summary>
+          <div id="tutor-history-list" class="talk"></div>
         </details>
-
-        <div class="skill-matrix-footer muted small" id="skill-map-footer">
-          0 unaware &middot; 1 heard &middot; 2 follow &middot; 3 help &middot; 4 independent &middot; 5 mastery
-        </div>
-      </aside>
+      </div>
+      <div id="tutor-skills" class="under hidden">
+        <h2>What you know so far</h2>
+        <ul class="skills" id="skill-map-list"></ul>
+      </div>
     </div>
 
-    <!-- REVIEW & SYNC 2-COLUMN WORKSPACE (COMPLETED STATE) -->
-    <div id="tutor-result-panel" class="review-sync-grid hidden">
-      <div class="review-left">
-        <div class="completion-banner">
-          <div class="completion-title-row">
-            <h2 id="tutor-outcome-badge" class="completion-heading">SESSION COMPLETE</h2>
-          </div>
-          <p class="completion-sub" id="tutor-result-meta"></p>
-          <div class="completion-metrics" id="tutor-result-metrics"></div>
+    <div id="tutor-result-panel" class="hidden">
+      <h2 id="tutor-outcome-badge" class="prompt"></h2>
+      <p id="tutor-result-meta" class="muted"></p>
+      <p id="tutor-result-summary-text"></p>
+      <ul class="skills" id="review-skill-list"></ul>
+
+      <section id="tutor-ratings-section" class="under">
+        <div class="under-head">
+          <h3>Ratings for your cards (<span id="tutor-ratings-count">0</span>)</h3>
+          <span><button type="button" id="tutor-select-all-ratings" class="link">All</button> <button type="button" id="tutor-clear-all-ratings" class="link">None</button></span>
         </div>
-
-        <div id="tutor-apply-status" class="tutor-banner hidden" role="status" aria-live="polite"></div>
-
-        <!-- Suggested Anki Card Ratings -->
-        <section id="tutor-ratings-section" class="panel review-card-section">
-          <div class="tutor-review-head">
-            <h3 class="panel-title">SUGGESTED ANKI CARD RATINGS (<span id="tutor-ratings-count">0</span>)</h3>
-            <div class="tutor-review-toggles">
-              <button type="button" id="tutor-select-all-ratings" class="btn-secondary btn-xs">Select all</button>
-              <button type="button" id="tutor-clear-all-ratings" class="btn-secondary btn-xs">Select none</button>
-            </div>
-          </div>
-          <p id="tutor-ratings-empty" class="muted small hidden">No card ratings were suggested in this session.</p>
-          <ol id="tutor-ratings-list" class="tutor-review-list"></ol>
-        </section>
-
-        <!-- Proposed New Cards -->
-        <section id="tutor-newcards-section" class="panel review-card-section">
-          <div class="tutor-review-head">
-            <h3 class="panel-title">PROPOSED NEW CARDS (<span id="tutor-newcards-count">0</span>)</h3>
-            <div class="tutor-newcards-deck-row hidden" id="tutor-newcards-deck-wrap">
-              <label for="tutor-newcards-deck" class="muted small">Deck target:</label>
-              <select id="tutor-newcards-deck" class="styled-select styled-select-sm"></select>
-            </div>
-          </div>
-          <p id="tutor-newcards-empty" class="muted small hidden">No new cards were suggested in this session.</p>
-          <ol id="tutor-newcards-list" class="tutor-review-list"></ol>
-        </section>
-
-        <!-- Sticky Bottom Confirmation Bar -->
-        <footer class="panel sticky-action-bar">
-          <span id="tutor-confirm-notice" class="muted small">Nothing written to Anki yet. Confirm changes below.</span>
-          <div class="sticky-actions" id="tutor-confirm-actions">
-            <button type="button" id="tutor-confirm-apply-btn" class="btn-primary">Confirm &amp; Apply to Anki</button>
-            <button type="button" id="tutor-skip-apply-btn" class="btn-secondary">Skip Anki updates</button>
-          </div>
-          <div class="sticky-actions hidden" id="tutor-post-apply-actions">
-            <button type="button" id="tutor-new-session-btn" class="btn-primary">New Session</button>
-            <button type="button" id="tutor-view-history-btn" class="btn-secondary">View History</button>
-          </div>
-        </footer>
-      </div>
-
-      <!-- Right Column: Full Final Skill Map & Session Insights -->
-      <aside class="panel review-right" aria-label="Session impact and final skill map">
-        <div class="panel-head">
-          <h2 class="panel-title">SESSION IMPACT &amp; SKILL EVOLUTION</h2>
+        <p id="tutor-ratings-empty" class="muted hidden">Socrates suggested no ratings.</p>
+        <ol id="tutor-ratings-list" class="picks"></ol>
+      </section>
+      <section id="tutor-newcards-section" class="under">
+        <div class="under-head">
+          <h3>New cards (<span id="tutor-newcards-count">0</span>)</h3>
+          <label id="tutor-newcards-deck-wrap" class="hidden">Add to <select id="tutor-newcards-deck"></select></label>
         </div>
-
-        <div class="skill-gauge-block">
-          <div class="ring-large-wrap">
-            <svg viewBox="0 0 120 120" class="ring-svg" aria-hidden="true">
-              <circle class="ring-track-lg" cx="60" cy="60" r="50"></circle>
-              <circle class="ring-fill-lg" id="review-skill-ring-fg" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"></circle>
-            </svg>
-            <div class="ring-center-text">
-              <strong id="review-skill-overall">--</strong>
-              <span class="muted small">Overall Mastery</span>
-            </div>
-          </div>
-          <div id="review-skill-delta" class="review-delta-label hidden"></div>
+        <p id="tutor-newcards-empty" class="muted hidden">Socrates suggested no new cards.</p>
+        <ol id="tutor-newcards-list" class="picks"></ol>
+      </section>
+      <div class="confirm">
+        <p id="tutor-confirm-notice">Nothing is saved to Anki yet.</p>
+        <p id="tutor-apply-status" class="note hidden" role="status"></p>
+        <div class="ways" id="tutor-confirm-actions">
+          <button type="button" id="tutor-confirm-apply-btn" class="btn btn-main">Confirm</button>
+          <button type="button" id="tutor-skip-apply-btn" class="btn">Don't save to Anki</button>
         </div>
-
-        <ul class="review-skill-list" id="review-skill-list"></ul>
-
-        <div class="insights-summary-card">
-          <div class="insights-head">
-            <span aria-hidden="true">💡</span>
-            <strong>Session Insights Summary</strong>
-          </div>
-          <p id="tutor-result-summary-text" class="muted small"></p>
+        <div class="ways hidden" id="tutor-post-apply-actions">
+          <button type="button" id="tutor-new-session-btn" class="btn btn-main">Study something else</button>
         </div>
-      </aside>
-    </div>
-  </section>
-
-  <!-- 5. QUIZ RESULTS SCREEN -->
-  <section id="results" class="screen" aria-label="Quiz results">
-    <div class="results-grid">
-      <div id="anki-review" class="anki-review hidden">
-        <p id="anki-review-text" role="status"></p>
-        <div class="anki-review-actions">
-          <button id="anki-confirm-btn" class="btn-primary" type="button">Confirm</button>
-          <button id="anki-skip-btn" class="btn-secondary" type="button">Don't save to Anki</button>
-        </div>
-      </div>
-      <aside class="panel results-summary-col">
-        <div class="panel-head">
-          <h2 class="panel-title">SESSION RESULTS</h2>
-        </div>
-        <div class="results-score-block">
-          <div class="ring-large-wrap">
-            <svg viewBox="0 0 120 120" class="ring-svg" aria-hidden="true">
-              <circle class="ring-track-lg" cx="60" cy="60" r="50"></circle>
-              <circle class="ring-fill-lg" id="results-ring-fg" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"></circle>
-            </svg>
-            <div class="ring-center-text">
-              <strong id="score-big">0%</strong>
-              <span class="muted small">Score</span>
-            </div>
-          </div>
-          <div class="score-detail" id="score-detail"></div>
-        </div>
-
-        <h3 class="dash-heading" id="breakdown-title">Breakdown</h3>
-        <div class="breakdown" id="breakdown"></div>
-
-        <div id="schedule-status" class="schedule-status-box muted small"></div>
-
-        <div class="actions results-actions">
-          <button id="restart-btn" class="btn-primary w-full" type="button">Start another</button>
-          <button id="view-history-btn" class="btn-secondary w-full" type="button">View History</button>
-        </div>
-      </aside>
-
-      <div class="panel results-cards-col">
-        <div class="panel-head">
-          <h2 class="panel-title">REVIEWED ITEMS</h2>
-        </div>
-        <ol class="card-list" id="card-list"></ol>
       </div>
     </div>
   </section>
 
-  <!-- 6. HISTORY SCREEN -->
-  <section id="history" class="screen" aria-label="Quiz history">
-    <div class="history-shell">
-      <div id="history-list-wrap" class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">STUDY HISTORY</h2>
-          <button type="button" class="btn-primary btn-sm" id="history-new-quiz-btn">Start a quiz</button>
-        </div>
-        <p class="muted small" id="history-loading">Loading...</p>
-        <ol class="history-list" id="history-list"></ol>
-        <p class="muted small hidden" id="history-empty">No past quizzes yet. Finish a session to see it here.</p>
+  <!-- Results, and what to save from them -->
+  <section id="results" class="screen focus" aria-label="Results">
+    <h1 class="score" id="score-big"></h1>
+    <p id="score-detail"></p>
+    <p id="schedule-status" class="muted"></p>
+    <ul id="breakdown" class="topic-scores"></ul>
+    <div id="anki-review" class="confirm hidden">
+      <p id="anki-review-text" role="status"></p>
+      <div class="ways anki-review-actions">
+        <button id="anki-confirm-btn" class="btn btn-main" type="button">Confirm</button>
+        <button id="anki-skip-btn" class="btn" type="button">Don't save to Anki</button>
       </div>
+    </div>
+    <ol class="card-list" id="card-list"></ol>
+    <button id="restart-btn" class="btn" type="button">Study something else</button>
+  </section>
 
-      <div id="history-detail-wrap" class="panel hidden">
-        <div class="history-detail-header">
-          <button id="history-back-btn" class="btn-secondary btn-sm" type="button">&larr; Back to History</button>
-          <button id="history-retake-btn" class="btn-primary btn-sm" type="button">Retake this quiz</button>
-        </div>
-        <div class="score-row">
-          <div class="score-big-inline" id="history-score-big">0%</div>
-          <div class="score-detail" id="history-score-detail"></div>
-        </div>
-        <div class="cluster-bg hidden" id="history-cluster-bg">
-          <h3 id="history-cluster-bg-heading">Cluster background</h3>
-          <p id="history-cluster-bg-text"></p>
-          <h3 id="history-cluster-intuition-heading">Intuition</h3>
-          <p id="history-cluster-intuition-text"></p>
-        </div>
-        <h3 class="dash-heading" style="margin-top: 1.25rem;">Questions</h3>
-        <ol class="card-list" id="history-card-list"></ol>
-        <p class="muted small hidden" id="history-no-quiz-payload">This older quiz didn't save its questions. Only the score is available above.</p>
+  <section id="history" class="screen focus" aria-label="History">
+    <div id="history-list-wrap">
+      <h1 class="lead">History</h1>
+      <p class="muted" id="history-status" role="status"></p>
+      <div class="rows" id="history-list"></div>
+    </div>
+    <div id="history-detail-wrap" class="hidden">
+      <div class="focus-top">
+        <button id="history-back-btn" class="link" type="button">Back to history</button>
+        <button id="history-retake-btn" class="link" type="button">Do this again</button>
       </div>
+      <h1 class="score" id="history-score-big"></h1>
+      <p id="history-score-detail"></p>
+      <div id="history-about" class="prose"></div>
+      <ol class="card-list" id="history-card-list"></ol>
+      <p class="muted hidden" id="history-no-quiz-payload"></p>
     </div>
   </section>
 </main>
