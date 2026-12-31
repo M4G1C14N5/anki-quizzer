@@ -162,9 +162,12 @@ anki-quizzer/
 ├── routes/quizzes.js      # Quiz and question bank routes
 ├── docs/                  # Design and decisions
 ├── public/
-│   ├── index.html         # 3-screen SPA
-│   ├── styles.css         # Dark theme
-│   └── app.js             # Frontend logic
+│   ├── index.html         # One page: pick a subject, study it, see its cards
+│   ├── styles.css
+│   ├── app.js             # Subjects, cards from memory, results, history
+│   ├── cards.js           # Browsing cards and their links
+│   ├── quiz.js, tutor.js  # The quiz and the Socrates session
+│   └── fonts/             # Bricolage Grotesque (OFL)
 ├── references/
 │   ├── env-setup.md       # ANKI_URL topologies
 ├── Dockerfile             # Production container

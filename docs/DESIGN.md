@@ -11,7 +11,7 @@ Decisions: [ADR-0001 storage](adr/0001-sqlite-card-graph-and-question-bank.md),
 | **Quiz** | Mixed questions about the cards, across decks where tags connect them | None needed; Socrates adds new and harder questions |
 | **Tutor** | A live Socratic session on a deck or tag | Socrates, live |
 
-The navigation is these three plus History. "Recall vs multiple choice" is no longer a mode: recall is Cards,
+They are three ways to study one subject, not three sections: see "The screen". "Recall vs multiple choice" is no longer a mode: recall is Cards,
 multiple choice is one question type in Quiz. Notes-to-Quiz is gone: it only worked with MiniMax.
 
 ## What was wrong
@@ -26,6 +26,17 @@ multiple choice is one question type in Quiz. Notes-to-Quiz is gone: it only wor
 - Quizzes wrote to Anki when they ended, without asking. Now see "Writing to Anki".
 - Questions were cached by the exact set of cards picked. The pick is random, so the cache almost
   never matched.
+
+## The screen
+
+One page, no panels. The decks are large words; the topics (tags) are listed under them. Choosing a topic lights up every
+deck it connects, which is the tag graph made visible. Below that come the ways to study the choice (quiz, cards,
+Socrates), then its cards, then what was studied lately. Anything left open is offered at the top. A session shows one
+thing at a time and ends on the results, with the ratings to confirm.
+
+Everything on this page comes from one request for the cards (`GET /api/cards`), so choosing is instant and works from
+the last copy while Anki is down. The colour is a blackboard green from the logo; size and space do the work that boxes
+did before.
 
 ## Data model
 

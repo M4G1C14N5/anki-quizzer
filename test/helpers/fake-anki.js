@@ -78,7 +78,9 @@ async function startFakeAnki(cards = sampleCards()) {
     let body = '';
     req.on('data', (d) => { body += d; });
     req.on('end', () => {
-      const { action, params = {} } = JSON.parse(body);
+      let call;
+      try { call = JSON.parse(body); } catch { return req.socket.destroy(); } // the app was stopped in the middle of a request
+      const { action, params = {} } = call;
       fake.calls.push({ action, params });
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ result: answer(action, params), error: null }));

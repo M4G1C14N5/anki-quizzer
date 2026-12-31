@@ -1,39 +1,23 @@
-// Quizzer frontend logic (pure vanilla JS, no build step).
+// The study screen, cards from memory, results and history. Plain JavaScript, no build step.
+// quiz.js and tutor.js use what is in window.AnkiQuizzer at the bottom.
 
 const $ = (id) => document.getElementById(id);
-const screens = {
-  setup: $('setup'),
-  quiz: $('quiz'),
-  mixed: $('mixed'),
-  results: $('results'),
-  tutor: $('tutor'),
-  history: $('history'),
-};
+const SCREENS = ['setup', 'quiz', 'mixed', 'tutor', 'results', 'history'];
+const TOPICS_SHOWN = 14;
 
 const state = {
-  health: null,
-  decks: [],          // string[]
-  deckStats: [],      // [{ name, total, due, lastStudiedAt }]
-  totalCards: 0,
-  totalDue: 0,
-  deck: null,
-  topic: '',          // of the cards being studied
-  deckSearch: '',
-  count: 10,
-  section: 'cards',   // 'cards' | 'quiz' | 'tutor'
-  cards: [],
+  all: [],          // every card: {id, deck, front, back, tags, due}
+  deck: 'All',
+  topic: '',
+  everyTopic: false,
+  cards: [],        // being studied
   idx: 0,
   revealed: false,
   results: [],
-  quizStartedAt: null,
-  quizTimer: null,
+  scope: null,      // what the cards being studied were picked from
 };
-
-const historyState = {
-  entries: [],
-  detail: null,
-  index: null,
-};
+let entries = [];
+let openEntry = null;
 
 // --- Helpers -----------------------------------------------------------
 
@@ -54,55 +38,35 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
-function formatDurationMMSS(ms) {
-  const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
+const linkButton = (text, onClick, className = 'link') => {
+  const b = h('button', { type: 'button', className }, text);
+  b.addEventListener('click', onClick);
+  return b;
+};
 
-// Notes and separate multiple-choice quizzes no longer exist, but old ones are still in the history.
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const deckLabel = (name) => name.replaceAll('::', ' / ');
+
 function modeLabel(entry) {
-  if (entry.sessionType === 'cluster') return 'Notes quiz';
-  return { mixed: 'Quiz', mc: 'Multiple choice', tutor: 'Tutor' }[entry.mode] || 'Cards';
+  if (entry.sessionType === 'cluster' || entry.sessionType === 'notes') return 'Quiz from notes';
+  return { mixed: 'Quiz', mc: 'Quiz', tutor: 'With Socrates' }[entry.mode] || 'Cards';
 }
 
-function formatRelativeTime(iso) {
-  if (!iso) return '';
+function formatWhen(iso) {
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return '';
-  const diffMin = Math.floor((Date.now() - ts) / 60000);
-  if (diffMin < 1) return 'Just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} hr${diffHr === 1 ? '' : 's'} ago`;
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffDay === 1) return 'Yesterday';
-  if (diffDay < 7) return `${diffDay} days ago`;
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const minutes = Math.floor((Date.now() - ts) / 60000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const time = new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  if (new Date(ts).toDateString() === new Date().toDateString()) return `today ${time}`;
+  return `${new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
-function setSvgRing(el, pct, circumference) {
-  if (!el) return;
-  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
-  const offset = circumference * (1 - clamped / 100);
-  el.style.strokeDasharray = String(circumference);
-  el.style.strokeDashoffset = String(offset.toFixed(2));
-}
-
-// Render card text cleanly with fenced code blocks (escapes HTML first)
-function renderCardTextHtml(raw) {
-  const text = String(raw || '').replace(/\r\n/g, '\n');
-  const blocks = [];
-  const withTokens = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
-    const idx = blocks.length;
-    blocks.push(code.replace(/\n$/, ''));
-    return `\u0000CB_${idx}\u0000`;
-  });
-  const escaped = escapeHtml(withTokens);
-  return escaped.replace(/\u0000CB_(\d+)\u0000/g, (_m, idx) => {
-    return `<pre><code>${escapeHtml(blocks[Number(idx)])}</code></pre>`;
-  });
+// Card text with fenced code blocks.
+function renderCardText(raw) {
+  const parts = String(raw || '').replace(/\r\n/g, '\n').split(/```[\w-]*\n?([\s\S]*?)```/g);
+  return parts.map((text, i) => (i % 2 ? h('pre', {}, text.replace(/\n$/, '')) : text)).filter((p) => p !== '');
 }
 
 // --- API ---------------------------------------------------------------
@@ -116,676 +80,256 @@ function httpErrorMessage(status, body) {
 }
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
-    ...opts,
-  });
-  const text = await res.text();
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
   let body = null;
-  try { body = JSON.parse(text); } catch { /* not JSON, e.g. a proxy page */ }
-  if (!res.ok) {
-    const err = new Error(httpErrorMessage(res.status, body));
-    err.status = res.status;
-    throw err;
-  }
+  try { body = JSON.parse(await res.text()); } catch { /* not JSON, e.g. a proxy page */ }
+  if (!res.ok) throw Object.assign(new Error(httpErrorMessage(res.status, body)), { status: res.status, body });
   if (body === null) throw new Error('Unexpected response from the server. Reload the page and try again.');
   return body;
 }
+const post = (path, body = {}) => api(path, { method: 'POST', body: JSON.stringify(body) });
 
-// --- Loading Overlay ---------------------------------------------------
-
-function showLoading(message, sub) {
-  $('loading-message').textContent = message || 'Loading...';
-  const subEl = $('loading-sub');
-  if (sub) {
-    subEl.textContent = sub;
-    subEl.classList.remove('hidden');
-  } else {
-    subEl.classList.add('hidden');
-  }
-  $('loading-overlay').classList.remove('hidden');
-}
-
-function hideLoading() {
-  $('loading-overlay').classList.add('hidden');
-}
-
-// --- Screen Switching & Header State -----------------------------------
-
-function closeMobileMenu() {
-  const drawer = $('mobile-nav-drawer');
-  const btn = $('mobile-menu-btn');
-  if (drawer) drawer.classList.add('hidden');
-  if (btn) btn.setAttribute('aria-expanded', 'false');
-}
-
-function updateNavActive(screenName) {
-  const navKey = { history: 'history', quiz: 'cards', mixed: 'quiz' }[screenName] || state.section;
-
-  document.querySelectorAll('.nav-pill, .mobile-nav-item').forEach((el) => {
-    el.classList.toggle('active', el.getAttribute('data-nav') === navKey);
-  });
-
-  const isTutor = screenName === 'tutor';
-  $('header-nav-pills').classList.toggle('hidden', isTutor);
-  $('header-tutor-steps').classList.toggle('hidden', !isTutor);
-  if (!isTutor) {
-    $('header-tutor-context').classList.add('hidden');
-  }
-}
+// --- Screens -----------------------------------------------------------
 
 function showScreen(name) {
-  closeMobileMenu();
-  if (name !== 'quiz') stopQuizTimer();
-  for (const k of Object.keys(screens)) {
-    if (screens[k]) screens[k].classList.toggle('active', k === name);
-  }
-  updateNavActive(name);
+  for (const s of SCREENS) $(s).classList.toggle('active', s === name);
+  for (const b of document.querySelectorAll('.nav-link')) b.classList.toggle('active', b.dataset.nav === (name === 'history' ? 'history' : 'setup'));
   window.scrollTo({ top: 0, behavior: 'instant' });
-  if (name === 'setup') {
-    refreshDashboard();
-  }
+  if (name === 'setup') loadRecent();
   document.dispatchEvent(new CustomEvent('screenchange', { detail: { screen: name } }));
 }
 
-function setTutorHeader({ activeStep = 'active', deck = '', subtitle = '', showContext = false } = {}) {
-  const stepSetup = $('step-pill-setup');
-  const stepActive = $('step-pill-active');
-  const stepReview = $('step-pill-review');
-
-  [stepSetup, stepActive, stepReview].forEach((el) => {
-    if (el) el.classList.remove('active', 'done');
-  });
-
-  if (activeStep === 'review') {
-    stepSetup?.classList.add('done');
-    stepActive?.classList.add('done');
-    stepReview?.classList.add('active');
-  } else {
-    stepSetup?.classList.add('done');
-    stepActive?.classList.add('active');
-  }
-
-  const ctx = $('header-tutor-context');
-  if (ctx) {
-    ctx.classList.toggle('hidden', !showContext);
-    if (showContext) {
-      $('header-tutor-deck').textContent = deck;
-      $('header-tutor-sub').textContent = subtitle;
-    }
-  }
+// Things that were left open, at the top of the study screen.
+const openWork = new Map();
+function setOpenWork(key, text, ...buttons) {
+  if (text) openWork.set(key, h('p', {}, text, ...buttons));
+  else openWork.delete(key);
+  $('open-work').replaceChildren(...openWork.values());
 }
 
-// --- Status / Health ---------------------------------------------------
+function showStartError(message) {
+  $('start-error').textContent = message || '';
+  $('start-error').classList.toggle('hidden', !message);
+}
+
+// --- Anki and the cards --------------------------------------------------
 
 async function refreshHealth() {
-  const pill = $('status');
-  const dot = $('status-dot');
-  const text = $('status-text');
+  const set = (cls, text) => { $('status-dot').className = `dot ${cls}`; $('status-text').textContent = text; };
   try {
-    const h = await api('/api/health/full');
-    state.health = h;
-    if (h.ok) {
-      pill.className = 'connection-pill ok';
-      dot.className = 'dot ok';
-      text.innerHTML = `Anki v${escapeHtml(h.ankiVersion)}<span class="conn-extra"> Connected</span>`;
-    } else {
-      pill.className = 'connection-pill bad';
-      dot.className = 'dot bad';
-      text.textContent = 'Anki unreachable';
-    }
-    $('health-pre').textContent = JSON.stringify(h, null, 2);
-    updateAnkiFooter();
-    return h.ok;
-  } catch (e) {
-    pill.className = 'connection-pill bad';
-    dot.className = 'dot bad';
-    text.textContent = 'API error';
-    $('health-pre').textContent = String(e);
-    return false;
-  }
-}
-
-function updateAnkiFooter() {
-  const el = $('anki-footer-stats');
-  if (!el) return;
-  if (!state.health || !state.health.ok) {
-    el.textContent = 'AnkiConnect unreachable';
-    return;
-  }
-  const deckCount = state.decks.length;
-  el.textContent = `Anki v${state.health.ankiVersion || 6} · ${deckCount} deck${deckCount === 1 ? '' : 's'} loaded · ${state.totalDue} total due`;
-}
-
-// --- Decks & Deck Cards (Column 1) -------------------------------------
-
-async function loadDecks() {
-  const sel = $('deck-select');
-  sel.disabled = true;
-  $('deck-list').innerHTML = '<div class="deck-skeleton muted small">Loading decks from Anki...</div>';
-
-  try {
-    let deckStats = [];
-    try {
-      const statsRes = await api('/api/decks/stats');
-      deckStats = Array.isArray(statsRes.decks) ? statsRes.decks : [];
-      state.totalCards = Number(statsRes.totalCards) || 0;
-      state.totalDue = Number(statsRes.totalDue) || 0;
-    } catch (e) {
-      if (e.status === 503) throw e; // Anki is down: a second call would only wait again
-      const { decks } = await api('/api/decks');
-      deckStats = (decks || []).map((name) => ({ name, total: 0, due: 0, lastStudiedAt: null }));
-      state.totalCards = 0;
-      state.totalDue = 0;
-    }
-
-    state.deckStats = deckStats;
-    state.decks = deckStats.map((d) => d.name);
-
-    sel.innerHTML = '';
-    const allOpt = document.createElement('option');
-    allOpt.value = 'All';
-    allOpt.textContent = `All decks (${state.decks.length})`;
-    sel.appendChild(allOpt);
-    for (const d of state.decks) {
-      const o = document.createElement('option');
-      o.value = d;
-      o.textContent = d;
-      sel.appendChild(o);
-    }
-    sel.disabled = false;
-
-    // Fall back to all decks if the chosen one is gone
-    if (state.decks.length) {
-      if (!state.deck || (state.deck !== 'All' && !state.decks.includes(state.deck))) {
-        state.deck = 'All';
-      }
-    } else {
-      state.deck = 'All';
-    }
-    sel.value = state.deck;
-
-    renderDeckList();
-    updateAnkiFooter();
-    updateSelectedDeckChip();
-    $('start-btn').disabled = !state.decks.length;
-
-    document.dispatchEvent(new CustomEvent('decksloaded', {
-      detail: { decks: state.decks, selectedDeck: state.deck },
-    }));
-  } catch (e) {
-    $('deck-list').innerHTML = `<div class="deck-skeleton muted small">Failed to load decks: ${escapeHtml(e.message)}</div>`;
-    $('start-btn').disabled = true;
-    document.dispatchEvent(new CustomEvent('decksloaded', { detail: { decks: [] } }));
-  }
-}
-
-function selectDeck(deckName) {
-  state.deck = deckName;
-  const sel = $('deck-select');
-  if (sel) sel.value = deckName;
-  updateSelectedDeckChip();
-  renderDeckList();
-  document.dispatchEvent(new CustomEvent('deckselected', { detail: { deck: deckName } }));
-}
-
-function updateSelectedDeckChip() {
-  const chip = $('mobile-deck-chip-name');
-  if (chip) {
-    chip.textContent = state.deck === 'All' ? 'All decks' : (state.deck || 'All decks');
-  }
-}
-
-function renderDeckList() {
-  const container = $('deck-list');
-  if (!container) return;
-  const q = state.deckSearch.trim().toLowerCase();
-
-  if (!state.deckStats.length) {
-    container.innerHTML = '<div class="deck-skeleton muted small">No decks found in Anki.</div>';
-    return;
-  }
-
-  const items = [];
-  if (!q || 'all decks'.includes(q)) {
-    items.push({
-      name: 'All',
-      displayName: 'All Decks',
-      due: state.totalDue,
-      total: state.totalCards,
-      lastStudiedAt: null,
-    });
-  }
-  for (const d of state.deckStats) {
-    if (q && !d.name.toLowerCase().includes(q)) continue;
-    items.push({ ...d, displayName: d.name });
-  }
-
-  if (!items.length) {
-    container.innerHTML = '<div class="deck-skeleton muted small">No decks match your search.</div>';
-    return;
-  }
-
-  container.innerHTML = '';
-  for (const item of items) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `deck-card${state.deck === item.name ? ' active' : ''}`;
-    btn.setAttribute('role', 'option');
-    btn.setAttribute('aria-selected', String(state.deck === item.name));
-
-    const dueHtml = item.due > 0
-      ? `<span class="deck-due-highlight">${item.due} due</span>`
-      : `${item.due} due`;
-    const countsHtml = `${dueHtml} &middot; ${item.total} total`;
-    const lastHtml = item.lastStudiedAt
-      ? `<div class="deck-last-active">Last active ${escapeHtml(formatRelativeTime(item.lastStudiedAt))}</div>`
-      : '';
-
-    btn.innerHTML = `
-      <div class="deck-card-title">${escapeHtml(item.displayName)}</div>
-      <div class="deck-card-counts">${countsHtml}</div>
-      ${lastHtml}`;
-    btn.addEventListener('click', () => selectDeck(item.name));
-    container.appendChild(btn);
-  }
-}
-
-// --- Study Dashboard (Column 3, real local history + tutor localStorage) -
-
-async function refreshDashboard() {
-  const recentWrap = $('dash-recent-list');
-  const titleEl = $('dash-today-title');
-  const subEl = $('dash-today-sub');
-  const ringEl = $('dash-today-ring');
-
-  // Check active tutor session for Quick Resume card
-  const resumeSection = $('dash-resume-section');
-  try {
-    const raw = localStorage.getItem('ankiQuizzer.activeTutor');
-    const saved = raw ? JSON.parse(raw) : null;
-    if (saved && saved.taskId) {
-      resumeSection.classList.remove('hidden');
-      $('dash-resume-title').textContent = `Resume ${saved.deck || 'tutor'} session?`;
-      $('dash-resume-sub').textContent = `Target ${saved.target || 4}/5 · ${saved.harness || 'claude'} · task ${String(saved.taskId).slice(0, 8)}`;
-    } else {
-      resumeSection.classList.add('hidden');
-    }
+    set(...((await api('/api/health/full')).ok ? ['ok', 'Anki connected'] : ['bad', "Can't reach Anki"]));
   } catch {
-    resumeSection.classList.add('hidden');
-  }
-
-  try {
-    const { history } = await api('/api/history');
-    const entries = Array.isArray(history) ? history : [];
-    historyState.entries = entries;
-
-    const todayStr = new Date().toDateString();
-    const todayEntries = entries.filter((e) => {
-      if (!e.finishedAt) return false;
-      return new Date(e.finishedAt).toDateString() === todayStr;
-    });
-
-    const todayCount = todayEntries.length;
-    const todayCards = todayEntries.reduce((sum, e) => sum + (Number(e.answered) || 0), 0);
-    const avgScore = todayCount
-      ? Math.round(todayEntries.reduce((sum, e) => sum + (Number(e.score) || 0), 0) / todayCount)
-      : 0;
-
-    if (todayCount > 0) {
-      titleEl.textContent = `${todayCount} drill${todayCount === 1 ? '' : 's'} today`;
-      subEl.textContent = `${avgScore}% avg score · ${todayCards} item${todayCards === 1 ? '' : 's'} reviewed`;
-      setSvgRing(ringEl, avgScore, 113.1);
-    } else {
-      titleEl.textContent = '0 drills today';
-      subEl.textContent = entries.length
-        ? `${entries.length} total session${entries.length === 1 ? '' : 's'} in history`
-        : 'Finish a session to track progress';
-      setSvgRing(ringEl, 0, 113.1);
-    }
-
-    if (!entries.length) {
-      recentWrap.innerHTML = '<div class="dash-empty muted small">No sessions recorded yet.</div>';
-      return;
-    }
-
-    recentWrap.innerHTML = '';
-    const latest = entries.slice(-3).reverse();
-    for (const e of latest) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'dash-recent-item';
-      const modeName = modeLabel(e);
-      const when = formatRelativeTime(e.finishedAt);
-      btn.innerHTML = `
-        <strong>${escapeHtml(when ? `${when}: ${e.deck}` : e.deck)}</strong>
-        <span class="dash-recent-meta">${escapeHtml(modeName)} &middot; ${e.score ?? 0}% &middot; ${e.answered}/${e.requested}</span>`;
-      btn.addEventListener('click', () => openHistoryDetail(e.index));
-      recentWrap.appendChild(btn);
-    }
-  } catch {
-    recentWrap.innerHTML = '<div class="dash-empty muted small">Could not load history.</div>';
+    set('bad', "Can't reach the server");
   }
 }
 
-// --- Setup Screen Controls ---------------------------------------------
-
-$('refresh-decks').addEventListener('click', async () => {
-  await refreshHealth();
-  await loadDecks();
-});
-
-$('deck-search').addEventListener('input', (e) => {
-  state.deckSearch = e.target.value || '';
-  renderDeckList();
-});
-
-$('mobile-deck-chip').addEventListener('click', () => {
-  const col = document.querySelector('.col-decks');
-  if (col) col.scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
-
-$('dash-all-history-btn').addEventListener('click', () => openHistoryList());
-$('dash-resume-btn').addEventListener('click', () => {
-  const btn = $('tutor-rejoin-btn');
-  if (btn) btn.click();
-});
-
-const slider = $('count-slider');
-const out = $('count-value');
-slider.addEventListener('input', () => {
-  out.textContent = slider.value;
-  state.count = parseInt(slider.value, 10);
-});
-
-$('start-btn').addEventListener('click', startQuiz);
-
-// The topic lists of Cards and Quiz, for the selected deck.
-async function loadTopics() {
-  const { deck } = state;
+// Decks, topics and counts all come from the cards, so choosing something needs no request.
+async function loadCards() {
   try {
-    const { topics } = await api(`/api/topics?deck=${encodeURIComponent(deck || 'All')}`);
-    if (deck !== state.deck) return; // another deck was picked meanwhile
-    for (const select of [$('cards-topic'), $('quiz-topic')]) {
-      const before = select.value;
-      select.replaceChildren(new Option('All topics', ''), ...topics.map((t) => new Option(
-        t.decks.length > 1 ? `${t.tag} (in ${t.decks.join(', ')})` : t.tag, t.tag,
-      )));
-      select.value = topics.some((t) => t.tag === before) ? before : '';
-    }
-  } catch { /* the deck list already shows that Anki is unreachable */ }
-  document.dispatchEvent(new CustomEvent('topicsloaded'));
-}
-for (const name of ['decksloaded', 'deckselected']) document.addEventListener(name, loadTopics);
-
-// Cards, Quiz and Tutor share the deck list; only the middle panel changes.
-const SECTION_TITLES = { cards: 'Cards', quiz: 'Quiz', tutor: 'Socratic tutor' };
-
-function showSection(name) {
-  state.section = name;
-  $('config-title').textContent = SECTION_TITLES[name];
-  $('daily-options').classList.toggle('hidden', name !== 'cards');
-  $('cards-browser').classList.toggle('hidden', name !== 'cards');
-  $('quiz-options').classList.toggle('hidden', name !== 'quiz');
-  $('tutor-options').classList.toggle('hidden', name !== 'tutor');
-  // A tutoring session needs one deck.
-  if (name === 'tutor' && state.deck === 'All' && state.decks.length) selectDeck(state.decks[0]);
-  $('start-btn').disabled = !state.decks.length;
-  document.dispatchEvent(new CustomEvent('sessiontypechange', { detail: { sessionType: name } }));
-  showScreen('setup');
+    const data = await api('/api/cards');
+    state.all = data.cards;
+    $('cards-stale').classList.toggle('hidden', !data.stale);
+    if (state.deck !== 'All' && !deckNames().includes(state.deck)) state.deck = 'All';
+    renderScope();
+  } catch (e) {
+    $('deck-list').replaceChildren(h('p', { className: 'muted' }, `Could not load your cards: ${e.message}`));
+  }
 }
 
-// --- Flash Cards Quiz Flow (#quiz) -------------------------------------
+const inDeck = (card, deck) => deck === 'All' || card.deck === deck || card.deck.startsWith(`${deck}::`);
+const deckNames = () => [...new Set(state.all.map((c) => c.deck))].sort((a, b) => a.localeCompare(b));
+const cardsInScope = ({ deck, topic } = state) => state.all.filter((c) => inDeck(c, deck) && (!topic || c.tags.includes(topic)));
 
-function startQuizTimer() {
-  stopQuizTimer();
-  state.quizStartedAt = Date.now();
-  const tick = () => {
-    const elapsed = formatDurationMMSS(Date.now() - state.quizStartedAt);
-    const timerEl = $('fc-timer');
-    if (timerEl) timerEl.textContent = `${elapsed} elapsed`;
-    const mobMeta = $('fc-mobile-meta');
-    if (mobMeta && state.cards.length) {
-      mobMeta.textContent = `Card ${Math.min(state.idx + 1, state.cards.length)} of ${state.cards.length} · ${elapsed}`;
-    }
+function topicsOf(cards) {
+  const count = new Map();
+  for (const c of cards) for (const t of c.tags) count.set(t, (count.get(t) || 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
+}
+
+function selectScope({ deck = state.deck, topic = state.topic } = {}) {
+  state.deck = deck;
+  // A topic that is not in this deck would leave nothing to study.
+  state.topic = topic && state.all.some((c) => inDeck(c, deck) && c.tags.includes(topic)) ? topic : '';
+  showStartError('');
+  renderScope();
+}
+
+function renderScope() {
+  const focused = document.activeElement?.dataset?.pick;
+  const { deck, topic } = state;
+  const linked = new Set(topic ? state.all.filter((c) => c.tags.includes(topic)).map((c) => c.deck) : []);
+  const subject = (name, text) => {
+    const due = state.all.filter((c) => c.due && inDeck(c, name)).length;
+    const active = deck === name;
+    const b = linkButton(text, () => selectScope({ deck: name }), `subject${active ? ' active' : linked.has(name) ? ' linked' : ''}`);
+    if (due && name !== 'All') b.append(h('span', { className: 'due' }, `${due} due`));
+    b.setAttribute('aria-pressed', String(active));
+    b.dataset.pick = `deck:${name}`;
+    return b;
   };
-  tick();
-  state.quizTimer = setInterval(tick, 1000);
-}
+  $('deck-list').replaceChildren(subject('All', 'Everything'), ...deckNames().map((d) => subject(d, deckLabel(d))));
 
-function stopQuizTimer() {
-  if (state.quizTimer) {
-    clearInterval(state.quizTimer);
-    state.quizTimer = null;
+  const topics = topicsOf(state.all.filter((c) => inDeck(c, deck)));
+  const shown = state.everyTopic ? topics : topics.slice(0, TOPICS_SHOWN);
+  if (topic && !shown.includes(topic)) shown.push(topic);
+  $('topic-list').replaceChildren(...shown.map((t) => {
+    const b = topicButton(t, () => selectScope({ topic: t === topic ? '' : t }));
+    b.classList.toggle('active', t === topic);
+    b.setAttribute('aria-pressed', String(t === topic));
+    b.dataset.pick = `topic:${t}`;
+    return b;
+  }));
+  if (topics.length > TOPICS_SHOWN) {
+    $('topic-list').append(linkButton(state.everyTopic ? 'Fewer topics' : `All ${topics.length} topics`, () => { state.everyTopic = !state.everyTopic; renderScope(); }));
   }
+
+  const cards = cardsInScope();
+  const due = cards.filter((c) => c.due).length;
+  const elsewhere = deck === 'All' ? [] : [...linked].filter((d) => !inDeck({ deck: d }, deck));
+  $('scope-line').textContent = `${plural(cards.length, 'card')}${topic ? ` about ${topic}` : ''}${deck === 'All' ? '' : ` in ${deckLabel(deck)}`}, `
+    + `${due ? `${due} due` : 'none due'}.${elsewhere.length ? ` This topic is also in ${elsewhere.map(deckLabel).join(' and ')}.` : ''}`;
+  if (focused) document.querySelector(`[data-pick="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  document.dispatchEvent(new CustomEvent('scopechange', { detail: { cards } }));
 }
 
-function setModeUI() {
-  $('quiz-actions').classList.remove('hidden');
-  $('show-answer').classList.remove('hidden');
-  $('rate-actions').classList.add('hidden');
+function topicButton(tag, onClick) {
+  return linkButton(tag, onClick, 'topic');
 }
 
-async function startQuiz() {
-  state.deck = state.deck || $('deck-select').value || 'All';
-  state.topic = $('cards-topic').value;
-  state.count = parseInt(slider.value, 10);
-  state.cards = [];
-  state.idx = 0;
-  state.results = [];
-  state.revealed = false;
+// --- How to study ------------------------------------------------------
 
+const chosenTypes = () => [...document.querySelectorAll('input[name="question-type"]:checked')].map((c) => c.value);
+const count = () => Number($('count').value);
+
+function updateOptions() {
+  const names = { mc: 'multiple choice', tf: 'true or false', short: 'short answer' };
+  const types = chosenTypes().map((t) => names[t]);
+  $('count-value').textContent = count();
+  $('options-line').textContent = types.length
+    ? `${count()} at a time. Questions: ${types.join(', ')}.`
+    : 'Pick at least one kind of question.';
+  // A topic or "Everything" already spans decks.
+  $('quiz-connected-row').classList.toggle('hidden', state.deck === 'All' || Boolean(state.topic));
+  const any = cardsInScope().length > 0;
+  $('quiz-start-btn').disabled = !any || !types.length;
+  $('start-btn').disabled = !any;
+}
+$('options').addEventListener('input', updateOptions);
+document.addEventListener('scopechange', updateOptions);
+
+// --- Cards from memory ---------------------------------------------------
+
+async function startCards(scope = { deck: state.deck, topic: state.topic, count: count() }) {
   $('start-btn').disabled = true;
-  showLoading('Loading cards...');
-
+  showStartError('');
   try {
-    const data = await api('/api/quiz', {
-      method: 'POST',
-      body: JSON.stringify({ deck: state.deck, tag: state.topic, count: state.count }),
-    });
-    state.cards = data.cards || [];
-    if (!state.cards.length) {
-      alert(data.message || 'No cards found.');
-      hideLoading();
-      $('start-btn').disabled = false;
-      return;
-    }
-    hideLoading();
+    const data = await post('/api/quiz', { deck: scope.deck, tag: scope.topic, count: scope.count });
+    if (!data.cards.length) throw new Error(data.message || 'No cards found here.');
+    Object.assign(state, { cards: data.cards, idx: 0, results: [], scope });
     showScreen('quiz');
-    startQuizTimer();
     renderCard();
   } catch (e) {
-    alert(`Failed to load cards: ${e.message}`);
-    hideLoading();
-    $('start-btn').disabled = false;
+    showScreen('setup');
+    showStartError(e.message);
   }
+  updateOptions();
 }
 
 function renderCard() {
   const c = state.cards[state.idx];
-  if (!c) return finishQuiz();
-
-  const total = state.cards.length;
-  const currentNum = state.idx + 1;
-  const deckLabel = c.deckName || state.deck;
-
-  $('q-index').textContent = String(currentNum);
-  $('q-total').textContent = String(total);
-  $('deck-label').textContent = deckLabel;
-  $('fc-drill-title').textContent = deckLabel;
-  $('fc-mobile-title').textContent = deckLabel;
-
-  const pct = Math.round((state.results.length / Math.max(1, total)) * 100);
-  const progressPct = Math.round((currentNum / Math.max(1, total)) * 100);
-  setSvgRing($('fc-ring-progress'), progressPct, 163.36);
-  $('fc-ring-count').textContent = `${currentNum} / ${total} Cards`;
-  $('fc-ring-pct').textContent = `${pct}% complete`;
-  $('fc-mobile-progress').style.width = `${progressPct}%`;
-
-  $('card-front').innerHTML = renderCardTextHtml(c.front || '(empty)');
-  $('card-back').innerHTML = renderCardTextHtml(c.back || '(empty)');
-  $('card-back-wrap').classList.add('hidden');
-
-  state.revealed = false;
-
-  setModeUI();
-  renderFlashcardQueue();
-  renderFlashcardMetrics(c);
+  $('fc-count').textContent = `Card ${state.idx + 1} of ${state.cards.length}`;
+  $('fc-progress').style.width = `${(state.idx / state.cards.length) * 100}%`;
+  $('deck-label').textContent = deckLabel(c.deckName);
+  $('card-front').replaceChildren(...renderCardText(c.front || '(empty)'));
+  $('card-back').replaceChildren(...renderCardText(c.back || '(empty)'));
+  setRevealed(false);
 }
 
-function renderFlashcardQueue() {
-  const list = $('fc-queue-list');
-  if (!list) return;
-  list.innerHTML = '';
-
-  state.cards.forEach((card, i) => {
-    const li = document.createElement('li');
-    const isActive = i === state.idx;
-    const isDone = i < state.idx;
-    li.className = `queue-item${isActive ? ' active' : (isDone ? ' done' : '')}`;
-
-    const stateLabel = isActive
-      ? 'Active'
-      : (isDone ? `Done #${i + 1}` : `Next ${i + 1}`);
-    const snippet = String(card.front || '').replace(/\s+/g, ' ').trim();
-
-    li.innerHTML = `
-      <span class="queue-dot" aria-hidden="true"></span>
-      <div class="queue-body">
-        <span class="queue-state">${escapeHtml(stateLabel)}</span>
-        <span class="queue-text">${escapeHtml(snippet || '(empty)')}</span>
-      </div>`;
-    list.appendChild(li);
-  });
-}
-
-function renderFlashcardMetrics(card) {
-  // Real card ease & interval from AnkiConnect
-  const easeVal = card && card.ease ? `${Math.round(card.ease / 10)}%` : 'New card';
-  const intervalVal = card && card.interval > 0 ? `${card.interval} day${card.interval === 1 ? '' : 's'}` : 'New card';
-  $('fc-metric-ease').textContent = easeVal;
-  $('fc-metric-interval').textContent = intervalVal;
-
-  // Real deck due count from /api/decks/stats
-  const targetDeck = (card && card.deckName) || state.deck;
-  if (targetDeck === 'All') {
-    $('fc-metric-due').textContent = `${state.totalDue} remaining`;
-  } else {
-    const found = state.deckStats.find((d) => d.name === targetDeck);
-    $('fc-metric-due').textContent = found ? `${found.due} remaining` : '--';
-  }
-
-  // Real session accuracy
-  const answered = state.results.length;
-  if (!answered) {
-    $('fc-metric-acc').textContent = '--';
-  } else {
-    const ok = state.results.filter((r) => ['good', 'easy'].includes(r.rating)).length;
-    $('fc-metric-acc').textContent = `${Math.round((ok / answered) * 100)}% Good/Easy`;
-  }
-
-  // Real session breakdown bars
-  const barsWrap = $('fc-breakdown-bars');
-  barsWrap.innerHTML = '';
-  const keys = [
-    { k: 'easy', label: 'Easy', cls: 'easy' },
-    { k: 'good', label: 'Good', cls: 'good' },
-    { k: 'hard', label: 'Hard', cls: 'hard' },
-    { k: 'again', label: 'Again', cls: 'again' },
-  ];
-
-  for (const item of keys) {
-    const n = state.results.filter((r) => r.rating === item.k).length;
-    const barPct = answered ? Math.round((n / answered) * 100) : 0;
-    const row = document.createElement('div');
-    row.className = 'bar-row';
-    row.innerHTML = `
-      <div class="bar-row-head">
-        <span>${item.label}</span>
-        <span class="muted">${n}${answered ? ` (${barPct}%)` : ''}</span>
-      </div>
-      <div class="bar-track"><div class="bar-fill ${item.cls}" style="width:${barPct}%"></div></div>`;
-    barsWrap.appendChild(row);
-  }
-
-  const paceEl = $('fc-pace-line');
-  if (answered > 0 && state.quizStartedAt) {
-    const avgSec = ((Date.now() - state.quizStartedAt) / 1000 / answered).toFixed(1);
-    paceEl.textContent = `${answered} answered · ${avgSec}s avg pace`;
-  } else {
-    paceEl.textContent = 'Answer cards to see session pace.';
-  }
-}
-
-$('show-answer').addEventListener('click', () => {
-  $('card-back-wrap').classList.remove('hidden');
-  $('quiz-actions').classList.add('hidden');
-  $('rate-actions').classList.remove('hidden');
-  state.revealed = true;
-});
-
-for (const btn of document.querySelectorAll('.rate-btn')) {
-  btn.addEventListener('click', () => rate(btn.dataset.rating));
+function setRevealed(on) {
+  state.revealed = on;
+  $('card-back-wrap').classList.toggle('hidden', !on);
+  $('quiz-actions').classList.toggle('hidden', on);
+  $('rate-actions').classList.toggle('hidden', !on);
 }
 
 function rate(rating) {
   const c = state.cards[state.idx];
-  if (!c) return;
-  state.results.push({
-    id: c.id,
-    rating,
-    front: c.front,
-    back: c.back,
-    deck: c.deckName,
-    interval: c.interval,
-    ease: c.ease,
-  });
+  state.results.push({ id: c.id, rating, front: c.front, back: c.back, deck: c.deckName });
   state.idx++;
-  if (state.idx >= state.cards.length) {
-    finishQuiz();
-  } else {
-    renderCard();
-  }
+  if (state.idx >= state.cards.length) finishCards();
+  else renderCard();
 }
 
-// Shows the results with the ratings to review. Nothing goes to Anki until Confirm is pressed.
-async function finishQuiz() {
-  stopQuizTimer();
-  hideAnkiReview();
-  showScreen('results');
-  renderResults({
-    deck: state.deck,
-    results: state.results,
+// Stopping early still shows the review, for the cards answered so far.
+function finishCards() {
+  if (!state.results.length) return showScreen('setup');
+  const counts = { again: 0, hard: 0, good: 0, easy: 0 };
+  for (const r of state.results) counts[r.rating]++;
+  const passed = counts.good + counts.easy;
+  showResults({
+    score: Math.round((passed / state.results.length) * 100),
+    detail: `You knew ${passed} of ${plural(state.results.length, 'card')}.`,
+    items: state.results.map((r) => ({ cardId: r.id, tag: RATING_WORDS[r.rating], cls: r.rating, q: r.front, a: r.back, where: deckLabel(r.deck) })),
   });
-
-  try {
-    const quizPayload = state.cards.map((c) => ({
-      id: c.id,
-      front: c.front,
-      back: c.back,
-      deckName: c.deckName || state.deck,
-    }));
-    const payload = {
-      deck: state.deck,
-      tag: state.topic,
-      count: state.cards.length,
-      quiz: quizPayload,
-      results: state.results.map(({ id, rating }) => ({ id, rating })),
-    };
-    const r = await api('/api/finish', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    $('schedule-status').textContent = 'Saved to history.';
-    showAnkiReview(r.review);
-  } catch (e) {
-    $('schedule-status').textContent = `Could not save this quiz: ${e.message}`;
-  }
+  return post('/api/finish', {
+    deck: state.scope.deck,
+    tag: state.scope.topic,
+    count: state.cards.length,
+    quiz: state.cards.map((c) => ({ id: c.id, front: c.front, back: c.back, deckName: c.deckName })),
+    results: state.results.map(({ id, rating }) => ({ id, rating })),
+  }).then((r) => showAnkiReview(r.review), (e) => { $('schedule-status').textContent = `Could not save this to your history: ${e.message}`; });
 }
 
-// --- Confirming ratings for Anki ---------------------------------------
+$('start-btn').addEventListener('click', () => startCards());
+$('show-answer').addEventListener('click', () => setRevealed(true));
+$('end-quiz').addEventListener('click', finishCards);
+for (const b of document.querySelectorAll('.rate-btn')) b.addEventListener('click', () => rate(b.dataset.rating));
 
-const RATING_CHOICES = [['again', 'Again'], ['hard', 'Hard'], ['good', 'Good'], ['easy', 'Easy'], ['', "Don't save"]];
+document.addEventListener('keydown', (e) => {
+  if (!$('quiz').classList.contains('active') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') finishCards();
+  else if (!state.revealed && (e.key === ' ' || e.key === 'Enter')) setRevealed(true);
+  else if (state.revealed && /^[1-4]$/.test(e.key)) rate(['again', 'hard', 'good', 'easy'][e.key - 1]);
+  else return;
+  e.preventDefault();
+});
+
+// --- Results -----------------------------------------------------------
+
+const RATING_WORDS = { again: 'Again', hard: 'Hard', good: 'Good', easy: 'Easy' };
+
+// items: [{ cardId, tag, cls, q, code, a, where, extra }]
+function resultItem({ cardId, tag, cls, q, code, a, where, extra }) {
+  const li = h('li', {},
+    h('span', { className: `verdict-tag ${cls}` }, tag),
+    h('div', { className: 'q' }, q.replace(/```\w*\n?/g, '')),
+    code ? h('pre', { className: 'result-code' }, code) : null,
+    h('div', { className: 'a' }, a),
+    where ? h('div', { className: 'where' }, where) : null,
+    extra);
+  if (cardId) li.dataset.cardId = cardId;
+  return li;
+}
+
+function showResults({ score, detail, topics = [], items }) {
+  hideAnkiReview();
+  $('score-big').textContent = `${score}%`;
+  $('score-detail').textContent = detail;
+  $('schedule-status').textContent = '';
+  $('breakdown').replaceChildren(...topics);
+  $('card-list').replaceChildren(...items.map(resultItem));
+  showScreen('results');
+}
+
+function meter(value, max) {
+  return h('span', { className: 'meter', 'aria-hidden': 'true' }, ...Array.from({ length: max }, (_, i) => h('i', { className: i < value ? 'on' : '' })));
+}
+
+$('restart-btn').addEventListener('click', () => showScreen('setup'));
+
+// --- Confirming ratings for Anki. Nothing is written before that. ---------
+
+const RATING_CHOICES = [...Object.entries(RATING_WORDS), ['', "Don't save"]];
 let ankiReview = null;
 
 function hideAnkiReview() {
@@ -801,7 +345,7 @@ function chosenRatings() {
 
 function updateConfirmLabel() {
   const n = chosenRatings().length;
-  $('anki-confirm-btn').textContent = `Confirm: save ${n} rating${n === 1 ? '' : 's'} to Anki`;
+  $('anki-confirm-btn').textContent = `Save ${plural(n, 'rating')} to Anki`;
   $('anki-confirm-btn').disabled = !n;
 }
 
@@ -813,20 +357,15 @@ function showAnkiReview(review) {
     const cardId = Number(li.dataset.cardId);
     if (!rated.has(cardId)) continue;
     const { rating, early } = rated.get(cardId);
-    const select = document.createElement('select');
-    select.className = 'rating-select';
+    const select = h('select', { className: 'rating-select' });
     select.dataset.cardId = cardId;
     select.setAttribute('aria-label', `Rating for ${li.querySelector('.q').textContent.slice(0, 80)}`);
     for (const [value, text] of RATING_CHOICES) select.add(new Option(text, value, false, value === (early ? '' : rating)));
     select.addEventListener('change', updateConfirmLabel);
-    li.appendChild(select);
-    const note = document.createElement('p');
-    note.className = 'rating-note';
-    if (early) note.textContent = 'Not due yet. Saving a pass now would push this card too far ahead.';
-    li.appendChild(note);
+    li.append(select, h('p', { className: 'rating-note' }, early ? 'Not due yet. Saving a pass now would push this card too far ahead.' : ''));
   }
   $('anki-review-text').className = '';
-  $('anki-review-text').textContent = 'Nothing is saved to Anki yet. Check the ratings below, then confirm.';
+  $('anki-review-text').textContent = 'Nothing is saved to Anki yet. Check the ratings below, then save them.';
   document.querySelector('.anki-review-actions').classList.remove('hidden');
   $('anki-skip-btn').disabled = false;
   $('anki-review').classList.remove('hidden');
@@ -846,24 +385,18 @@ $('anki-confirm-btn').addEventListener('click', async () => {
   $('anki-confirm-btn').disabled = true;
   $('anki-skip-btn').disabled = true;
   try {
-    const r = await api(`/api/reviews/${id}/confirm`, {
-      method: 'POST',
-      body: JSON.stringify({ ratings: chosenRatings() }),
-    });
+    const r = await post(`/api/reviews/${id}/confirm`, { ratings: chosenRatings() });
+    loadCards();
     if (ankiReview?.id !== id) return;
     const failed = r.failures.length;
-    closeAnkiReview(
-      `Saved ${r.scheduled} rating${r.scheduled === 1 ? '' : 's'} to Anki.${failed ? ` ${failed} not saved, see below.` : ''}`,
-      !failed,
-    );
+    closeAnkiReview(`Saved ${plural(r.scheduled, 'rating')} to Anki.${failed ? ` ${failed} not saved, see below.` : ''}`, !failed);
     const notes = new Map([
-      ...(r.next || []).map((n) => [n.cardId, `Next review: ${n.days ? `in ${n.days} day${n.days === 1 ? '' : 's'}` : 'later today'}`]),
+      ...(r.next || []).map((n) => [n.cardId, `Next review: ${n.days ? `in ${plural(n.days, 'day')}` : 'later today'}`]),
       ...r.failures.map((f) => [f.id, `Not saved: ${f.error}`]),
     ]);
     for (const s of document.querySelectorAll('#card-list .rating-select')) {
       s.parentElement.querySelector('.rating-note').textContent = notes.get(Number(s.dataset.cardId)) || 'Not saved';
     }
-    loadDecks();
   } catch (e) {
     if (ankiReview?.id !== id) return;
     if (e.status === 409) return closeAnkiReview(e.message);
@@ -873,202 +406,41 @@ $('anki-confirm-btn').addEventListener('click', async () => {
     updateConfirmLabel();
   }
 });
-
 $('anki-skip-btn').addEventListener('click', () => closeAnkiReview('Not saved to Anki. Your cards are unchanged.'));
 
-// Ending early still shows the review, for the cards answered so far.
-function stopQuiz() {
-  if (state.results.length) finishQuiz();
-  else endQuiz();
-}
-
-function endQuiz() {
-  stopQuizTimer();
-  state.cards = [];
-  state.idx = 0;
-  state.results = [];
-  state.revealed = false;
-  $('card-back-wrap').classList.add('hidden');
-  $('quiz-actions').classList.remove('hidden');
-  $('rate-actions').classList.add('hidden');
-  hideLoading();
-  $('start-btn').disabled = !state.decks.length;
-  showScreen('setup');
-}
-
-document.querySelectorAll('.fc-end-trigger').forEach((btn) => {
-  btn.addEventListener('click', (e) => {
-    e.preventDefault();
-    stopQuiz();
-  });
-});
-
-// --- Results Screen (#results) -----------------------------------------
-
-function renderResults({ deck, results }) {
-  const total = results.length;
-  const counts = { again: 0, hard: 0, good: 0, easy: 0 };
-  for (const r of results) counts[r.rating]++;
-  const passed = counts.good + counts.easy;
-  const score = total ? Math.round((passed / total) * 100) : 0;
-  $('score-big').textContent = `${score}%`;
-  setSvgRing($('results-ring-fg'), score, 314.16);
-  $('score-detail').textContent = `${passed} of ${total} cards passed. Deck: ${deck}`;
-
-  $('breakdown-title').textContent = 'Breakdown';
-  $('breakdown').innerHTML = Object.entries(counts)
-    .map(([k, n]) => `<div class="pill ${k}"><div class="n">${n}</div><div class="l">${k}</div></div>`).join('');
-
-  const list = $('card-list');
-  list.innerHTML = '';
-  for (const r of results) {
-    const li = document.createElement('li');
-    li.dataset.cardId = r.id;
-    li.innerHTML = `
-      <div class="rating-tag ${escapeHtml(r.rating)}">${escapeHtml(r.rating)}</div>
-      <div>
-        <div class="q">${escapeHtml(r.front.replace(/```\n?/g, ''))}</div>
-        <div class="a">${escapeHtml(r.back)}</div>
-        <div class="meta-line">${escapeHtml(r.deck)}</div>
-      </div>`;
-    list.appendChild(li);
-  }
-}
-
-$('restart-btn').addEventListener('click', () => {
-  hideLoading();
-  $('start-btn').disabled = !state.decks.length;
-  showScreen('setup');
-});
-
-// --- Hotkeys -----------------------------------------------------------
-
-document.addEventListener('keydown', (e) => {
-  if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-
-  // Flash Cards hotkeys
-  if (!screens.quiz.classList.contains('active')) return;
-
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    stopQuiz();
-    return;
-  }
-
-  if (!state.revealed && (e.key === ' ' || e.key === 'Enter')) {
-    e.preventDefault();
-    $('show-answer').click();
-    return;
-  }
-
-  if (state.revealed && ['1', '2', '3', '4'].includes(e.key)) {
-    e.preventDefault();
-    const map = { '1': 'again', '2': 'hard', '3': 'good', '4': 'easy' };
-    const btn = document.querySelector(`.rate-btn[data-rating="${map[e.key]}"]`);
-    if (btn) btn.click();
-  }
-});
-
-// --- Header & Mobile Navigation Wiring ---------------------------------
-
-function handleNavTarget(target) {
-  if (target === 'history') openHistoryList();
-  else showSection(target);
-}
-
-document.querySelectorAll('.nav-pill, .mobile-nav-item').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    handleNavTarget(btn.getAttribute('data-nav'));
-  });
-});
-
-$('brand-home-link').addEventListener('click', (e) => {
-  if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-  e.preventDefault();
-  showScreen('setup');
-});
-
-$('mobile-menu-btn').addEventListener('click', () => {
-  const drawer = $('mobile-nav-drawer');
-  const open = drawer.classList.toggle('hidden') === false;
-  $('mobile-menu-btn').setAttribute('aria-expanded', String(open));
-});
-
-$('view-history-btn').addEventListener('click', () => openHistoryList());
-$('history-back-btn').addEventListener('click', () => openHistoryList());
-$('history-new-quiz-btn').addEventListener('click', () => showSection('quiz'));
-$('history-retake-btn').addEventListener('click', () => retakeFromHistory());
-
 // --- History -----------------------------------------------------------
+
+function historyRow(e) {
+  const b = linkButton('', () => openHistoryDetail(e.index), 'row');
+  b.append(
+    h('span', { className: 'row-main' }, `${modeLabel(e)}: ${e.deck === 'All' ? 'everything' : deckLabel(e.deck)}`),
+    h('span', { className: 'row-side' }, `${e.answered ? `${e.score ?? 0}% of ${e.answered}, ` : ''}${formatWhen(e.finishedAt)}`));
+  return b;
+}
+
+async function loadHistory() {
+  entries = (await api('/api/history')).history.reverse();
+}
+
+async function loadRecent() {
+  try {
+    await loadHistory();
+    $('recent').classList.toggle('hidden', !entries.length);
+    $('recent-list').replaceChildren(...entries.slice(0, 4).map(historyRow),
+      ...(entries.length > 4 ? [linkButton('All history', openHistoryList)] : []));
+  } catch { $('recent').classList.add('hidden'); }
+}
 
 async function openHistoryList() {
   showScreen('history');
   $('history-list-wrap').classList.remove('hidden');
   $('history-detail-wrap').classList.add('hidden');
-  $('history-loading').classList.remove('hidden');
-  $('history-loading').textContent = 'Loading...';
-  $('history-list').innerHTML = '';
-  $('history-empty').classList.add('hidden');
-
   try {
-    const { history } = await api('/api/history');
-    historyState.entries = history || [];
-    $('history-loading').classList.add('hidden');
-    if (!historyState.entries.length) {
-      $('history-empty').classList.remove('hidden');
-      return;
-    }
-    renderHistoryList();
+    await loadHistory();
+    $('history-status').textContent = entries.length ? '' : 'Nothing yet. What you study shows up here.';
+    $('history-list').replaceChildren(...entries.map(historyRow));
   } catch (e) {
-    $('history-loading').textContent = `Failed to load history: ${e.message}`;
-  }
-}
-
-function renderHistoryList() {
-  const list = $('history-list');
-  list.innerHTML = '';
-  const entries = historyState.entries.slice().reverse();
-  for (const e of entries) {
-    const li = document.createElement('li');
-    li.className = 'history-row';
-    li.tabIndex = 0;
-    const dateLabel = new Date(e.finishedAt).toLocaleString(undefined, {
-      year: 'numeric', month: 'short', day: 'numeric',
-      hour: '2-digit', minute: '2-digit',
-    });
-    const counts = e.byRating || {};
-    let countsHtml = '';
-    if (e.mode === 'mc' || e.mode === 'mixed') {
-      countsHtml = `<span class="pill-mini good">✓ ${counts.correct || 0}</span> ` +
-                   `<span class="pill-mini again">✗ ${counts.incorrect || 0}</span>`;
-    } else {
-      const order = ['again', 'hard', 'good', 'easy'];
-      countsHtml = order
-        .filter((k) => counts[k])
-        .map((k) => `<span class="pill-mini ${k}">${counts[k]} ${k}</span>`)
-        .join(' ');
-    }
-
-    li.innerHTML = `
-      <div class="history-row-main">
-        <div class="history-row-score">${e.score ?? 0}%</div>
-        <div>
-          <div class="history-row-title">
-            <strong>${escapeHtml(e.deck)}</strong>
-            <span class="pill-mini">${escapeHtml(modeLabel(e))}</span>
-          </div>
-          <div class="history-row-meta muted small">${escapeHtml(dateLabel)} &middot; ${e.answered}/${e.requested} ${e.mode === 'tutor' ? 'rated' : 'answered'}</div>
-        </div>
-        <div class="history-row-counts">${countsHtml}</div>
-      </div>`;
-    li.addEventListener('click', () => openHistoryDetail(e.index));
-    li.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
-        ev.preventDefault();
-        openHistoryDetail(e.index);
-      }
-    });
-    list.appendChild(li);
+    $('history-status').textContent = `Could not load your history: ${e.message}`;
   }
 }
 
@@ -1076,190 +448,92 @@ async function openHistoryDetail(index) {
   showScreen('history');
   $('history-list-wrap').classList.add('hidden');
   $('history-detail-wrap').classList.remove('hidden');
-  $('history-retake-btn').disabled = true;
-  $('history-score-big').textContent = '...';
-  $('history-score-detail').textContent = 'Loading...';
-  $('history-card-list').innerHTML = '';
-  $('history-cluster-bg').classList.add('hidden');
+  $('history-retake-btn').classList.add('hidden');
+  $('history-score-big').textContent = '';
+  $('history-score-detail').textContent = 'Loading';
+  $('history-card-list').replaceChildren();
+  $('history-about').replaceChildren();
   $('history-no-quiz-payload').classList.add('hidden');
-
   try {
-    const entry = await api(`/api/history/${index}`);
-    historyState.detail = entry;
-    historyState.index = index;
-    renderHistoryDetail(entry);
-    $('history-retake-btn').disabled = false;
+    openEntry = await api(`/api/history/${index}`);
+    renderHistoryDetail(openEntry);
   } catch (e) {
-    $('history-score-detail').textContent = `Failed to load: ${e.message}`;
+    $('history-score-detail').textContent = `Could not load this: ${e.message}`;
   }
 }
+
+function historyItems(entry) {
+  const byId = new Map((entry.results || []).map((r) => [String(r.id), r]));
+  if (entry.mode === 'tutor') {
+    return (entry.results || []).map((r) => {
+      const card = state.all.find((c) => c.id === r.id);
+      return { tag: RATING_WORDS[r.rating], cls: r.rating, q: card?.front || `Card ${r.id}`, a: card?.back || '' };
+    });
+  }
+  return (entry.quiz || []).map((q, i) => {
+    const r = (entry.mode === 'mixed' ? entry.results[i] : byId.get(String(q.id))) || {};
+    const base = { q: q.front, code: q.code, a: q.back, where: deckLabel(q.deckName || entry.deck) };
+    if (entry.mode === 'mc') { // older quizzes, with the options stored in the entry
+      base.a = (q.options || []).find((o) => o.isCorrect)?.text || '';
+      const picked = (q.options || []).find((o) => o.label === r.pickedLabel)?.text;
+      return { ...base, ...verdict(r.correct), extra: answered(picked) };
+    }
+    if (entry.mode === 'mixed') return { ...base, ...verdict(r.correct), extra: answered(r.response) };
+    return { ...base, tag: RATING_WORDS[r.rating] || 'Not rated', cls: r.rating || '' };
+  });
+}
+const verdict = (ok) => ({ tag: ok ? 'Right' : 'Wrong', cls: ok ? 'good' : 'again' });
+const answered = (text) => h('div', { className: 'where' }, `You answered: ${text || 'nothing'}`);
 
 function renderHistoryDetail(entry) {
   $('history-score-big').textContent = `${entry.score ?? 0}%`;
-  const when = new Date(entry.finishedAt).toLocaleString();
-  $('history-score-detail').innerHTML =
-    `<strong>${escapeHtml(entry.deck)}</strong> &middot; ${escapeHtml(modeLabel(entry))} &middot; ${escapeHtml(when)}<br>` +
-    `${entry.answered}/${entry.requested} ${entry.mode === 'tutor' ? 'cards rated' : 'answered'}`;
+  $('history-score-detail').textContent = `${modeLabel(entry)}: ${entry.deck === 'All' ? 'everything' : deckLabel(entry.deck)}, ${new Date(entry.finishedAt).toLocaleString()}. `
+    + (entry.mode === 'tutor' ? `${plural(entry.answered, 'card')} rated.` : `${entry.answered} of ${entry.requested} answered.`);
 
-  const list = $('history-card-list');
-  list.innerHTML = '';
-  const quiz = entry.quiz || [];
-  const results = entry.results || [];
-  const resultById = new Map();
-  for (const r of results) resultById.set(String(r.id), r);
+  const about = [];
+  const section = (title, text) => { if (text) about.push(h('h2', {}, title), h('p', { className: 'pre-line' }, text)); };
+  section('What Socrates said', entry.tutorSummary);
+  section('What you knew', (entry.skills || []).map((s) => `${s.name}: ${s.level} of 5`).join('\n'));
+  const cluster = (entry.quiz || []).find((q) => q.cluster)?.cluster || {};
+  section('Background', cluster.background);
+  section('Intuition', cluster.intuition);
+  $('history-about').replaceChildren(...about);
 
-  if (entry.mode === 'tutor') {
-    $('history-retake-btn').classList.add('hidden');
-    if (entry.tutorSummary || (Array.isArray(entry.skills) && entry.skills.length)) {
-      $('history-cluster-bg').classList.remove('hidden');
-      $('history-cluster-bg-heading').textContent = 'Tutor Summary';
-      $('history-cluster-bg-text').textContent = entry.tutorSummary || '(no summary saved)';
-      $('history-cluster-intuition-heading').textContent = 'Final Skill Map';
-      const skillsText = Array.isArray(entry.skills) && entry.skills.length
-        ? entry.skills.map((s) => `${s.name}: ${s.level}/5`).join(' · ')
-        : '(no skill map saved)';
-      $('history-cluster-intuition-text').textContent = skillsText;
-    }
-    if (!results.length) {
-      $('history-no-quiz-payload').textContent = 'No card ratings were applied in this tutoring session.';
-      $('history-no-quiz-payload').classList.remove('hidden');
-      return;
-    }
-    for (const r of results) {
-      const li = document.createElement('li');
-      const rating = r.rating || 'good';
-      li.innerHTML = `
-        <div class="rating-tag ${escapeHtml(rating)}">${escapeHtml(rating)}</div>
-        <div>
-          <div class="q">Card #${escapeHtml(String(r.id))}</div>
-          <div class="meta-line">Applied from tutoring session &middot; ${escapeHtml(entry.deck)}</div>
-        </div>`;
-      list.appendChild(li);
-    }
-    return;
-  }
-
-  // Old notes quizzes can still be read, but not made again.
-  $('history-retake-btn').classList.toggle('hidden', entry.sessionType === 'cluster');
-  $('history-no-quiz-payload').textContent = "This older quiz didn't save its questions. Only the score is available above.";
-
-  if (!quiz.length) {
-    $('history-no-quiz-payload').classList.remove('hidden');
-    return;
-  }
-
-  const firstCluster = quiz.find((q) => q.cluster && (q.cluster.background || q.cluster.intuition))?.cluster;
-  if (firstCluster) {
-    $('history-cluster-bg').classList.remove('hidden');
-    $('history-cluster-bg-heading').textContent = 'Concept Background';
-    $('history-cluster-bg-text').textContent = firstCluster.background || '(no background saved)';
-    $('history-cluster-intuition-heading').textContent = 'Intuition';
-    $('history-cluster-intuition-text').textContent = firstCluster.intuition || '(no intuition saved)';
-  }
-
-  quiz.forEach((q, i) => {
-    const r = resultById.get(String(q.id)) || {};
-    const li = document.createElement('li');
-
-    if (entry.mode === 'mc') {
-      const tagClass = r.correct ? 'good' : 'again';
-      const tagLabel = r.correct ? '✓' : '✗';
-      const optionsHtml = (q.options || []).map((o) => {
-        const isPick = o.label === r.pickedLabel;
-        const isCorrect = o.isCorrect;
-        const cls = ['mc-option-static'];
-        if (isCorrect) cls.push('correct');
-        if (isPick && !isCorrect) cls.push('wrong-pick');
-        const mark = isCorrect ? ' ✓' : (isPick ? ' ✗ (your pick)' : '');
-        return `<div class="${cls.join(' ')}"><strong>${escapeHtml(o.label)}.</strong> ${escapeHtml(o.text)}${escapeHtml(mark)}</div>`;
-      }).join('');
-      li.innerHTML = `
-        <div class="rating-tag ${tagClass}">${tagLabel}</div>
-        <div>
-          <div class="q">${i + 1}. ${escapeHtml(q.front)}</div>
-          <div class="mc-options-static">${optionsHtml}</div>
-          ${r.pickedLabel ? `<div class="meta-line">You picked <strong>${escapeHtml(r.pickedLabel)}</strong></div>` : '<div class="meta-line muted">(no answer recorded)</div>'}
-          <div class="meta-line">card #${escapeHtml(String(q.id))} &middot; ${escapeHtml(q.deckName || entry.deck)}</div>
-        </div>`;
-    } else if (entry.mode === 'mixed') {
-      li.innerHTML = `
-        <div class="rating-tag ${r.correct ? 'good' : 'again'}">${r.correct ? 'Right' : 'Wrong'}</div>
-        <div>
-          <div class="q">${i + 1}. ${escapeHtml(q.front)}</div>
-          ${q.code ? `<pre class="result-code">${escapeHtml(q.code)}</pre>` : ''}
-          <div class="a">${escapeHtml(q.back)}</div>
-          <div class="meta-line">You answered: ${escapeHtml(r.response || 'nothing')}</div>
-          <div class="meta-line">${escapeHtml(q.deckName)}</div>
-        </div>`;
-    } else {
-      const rating = r.rating || 'again';
-      li.innerHTML = `
-        <div class="rating-tag ${escapeHtml(rating)}">${escapeHtml(rating)}</div>
-        <div>
-          <div class="q">${i + 1}. ${escapeHtml(q.front)}</div>
-          <div class="a">${escapeHtml(q.back)}</div>
-          <div class="meta-line">card #${escapeHtml(String(q.id))} &middot; ${escapeHtml(q.deckName || entry.deck)}</div>
-        </div>`;
-    }
-    list.appendChild(li);
-  });
+  const items = historyItems(entry);
+  $('history-card-list').replaceChildren(...items.map(resultItem));
+  $('history-no-quiz-payload').textContent = entry.mode === 'tutor' ? 'No ratings were saved from this session.' : 'This older entry did not save its questions, only the score.';
+  $('history-no-quiz-payload').classList.toggle('hidden', items.length > 0);
+  $('history-retake-btn').classList.toggle('hidden', !canRepeat(entry));
 }
 
-async function retakeFromHistory() {
-  const entry = historyState.detail;
-  if (!entry) return;
+const canRepeat = (entry) => entry.mode !== 'tutor' && entry.sessionType !== 'cluster';
 
-  if (!state.decks.length) await loadDecks();
+$('history-retake-btn').addEventListener('click', () => {
+  const e = openEntry;
+  const n = Math.max(1, Math.min(30, e.requested || 10));
+  if (e.mode === 'mixed' || e.mode === 'mc') return window.MixedQuiz.start({ ...(e.scope || { deck: e.deck, types: ['mc'] }), count: n });
+  return startCards({ deck: e.scopeDeck || e.deck, topic: e.tag || '', count: n });
+});
+$('history-back-btn').addEventListener('click', openHistoryList);
 
-  const [deck, tag] = [entry.scopeDeck || entry.deck, entry.tag || ''];
-  if (deck === 'All' || state.decks.includes(deck)) selectDeck(deck);
-  await loadTopics();
-  $('cards-topic').value = tag;
-  if (entry.mode === 'mixed' || entry.mode === 'mc') {
-    const scope = entry.scope || { deck: entry.deck, types: ['mc'] };
-    return window.MixedQuiz.start({ ...scope, count: entry.requested || 10 });
-  }
-  const targetCount = entry.requested || entry.answered || 10;
-  slider.value = String(Math.max(1, Math.min(20, targetCount)));
-  out.textContent = slider.value;
-  state.count = parseInt(slider.value, 10);
+// --- Wiring ------------------------------------------------------------
 
-  showSection('cards');
-  await startQuiz();
+for (const b of document.querySelectorAll('.nav-link')) {
+  b.addEventListener('click', () => (b.dataset.nav === 'history' ? openHistoryList() : showScreen('setup')));
 }
+$('brand-home-link').addEventListener('click', (e) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  showScreen('setup');
+});
+$('status').addEventListener('click', () => { refreshHealth(); loadCards(); });
 
-// Shared bridge for public/tutor.js
 window.AnkiQuizzer = {
-  api,
-  showScreen,
-  escapeHtml,
-  setSvgRing,
-  setTutorHeader,
-  refreshDashboard,
-  getDecks: () => state.decks.slice(),
-  getSelectedDeck: () => state.deck,
-  refreshHealthAndDecks: async () => {
-    const ok = await refreshHealth();
-    if (ok) await loadDecks();
-  },
-  openHistoryList,
-  h,
-  selectDeck,
-  loadTopics,
-  showSection,
-  showAnkiReview,
-  hideAnkiReview,
+  $, h, api, post, escapeHtml, plural, deckLabel, linkButton, topicButton, meter, verdict,
+  showScreen, showResults, showAnkiReview, showStartError, setOpenWork, selectScope, chosenTypes, count, loadCards,
+  getScope: () => ({ deck: state.deck, topic: state.topic }),
+  getDecks: deckNames,
 };
 
-// --- Boot --------------------------------------------------------------
-
-(async function init() {
-  const ok = await refreshHealth();
-  if (ok) {
-    await loadDecks();
-  } else {
-    $('deck-list').innerHTML = '<div class="deck-skeleton muted small">Anki unreachable. Start Anki with AnkiConnect and click refresh.</div>';
-    $('start-btn').disabled = true;
-  }
-  await refreshDashboard();
-})();
+refreshHealth();
+document.addEventListener('DOMContentLoaded', () => { loadCards(); loadRecent(); }); // after the other scripts

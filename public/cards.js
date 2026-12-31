@@ -1,62 +1,42 @@
-// The Cards screen: browse the cards of a deck or topic, and see what they are linked to in other decks.
+// The cards of the chosen subject, and what each one is linked to in other decks.
 
 (function () {
-  const $ = (id) => document.getElementById(id);
-  const ui = window.AnkiQuizzer;
-  const { h } = ui;
-
+  const { $, h, api, deckLabel, linkButton, topicButton, selectScope } = window.AnkiQuizzer;
+  const FIRST = 8;
   let cards = [];
-
-  async function load() {
-    const deck = ui.getSelectedDeck() || 'All';
-    const tag = $('cards-topic').value;
-    try {
-      const data = await ui.api(`/api/cards?deck=${encodeURIComponent(deck)}&tag=${encodeURIComponent(tag)}`);
-      if (deck !== (ui.getSelectedDeck() || 'All') || tag !== $('cards-topic').value) return; // changed meanwhile
-      cards = data.cards;
-      $('cards-stale').classList.toggle('hidden', !data.stale);
-      render();
-    } catch (e) {
-      cards = [];
-      $('cards-list').replaceChildren();
-      $('cards-summary').textContent = `Could not load the cards: ${e.message}`;
-    }
-  }
+  let everything = false;
 
   function render() {
     const search = $('cards-search').value.trim().toLowerCase();
-    const shown = cards.filter((c) => !search || `${c.front}\n${c.back}\n${c.tags.join(' ')}`.toLowerCase().includes(search));
-    const due = shown.filter((c) => c.due).length;
-    $('cards-summary').textContent = shown.length
-      ? `${shown.length} card${shown.length === 1 ? '' : 's'}${due ? `, ${due} due` : ''}`
-      : (search ? 'No card matches this search.' : 'No cards here. Pick another deck or topic.');
+    const found = cards.filter((c) => !search || `${c.front}\n${c.back}\n${c.tags.join(' ')}`.toLowerCase().includes(search));
+    const shown = everything ? found : found.slice(0, FIRST);
+    $('cards-empty').textContent = search ? 'No card matches this search.' : 'No cards here.';
+    $('cards-empty').classList.toggle('hidden', found.length > 0);
     $('cards-list').replaceChildren(...shown.map(cardRow));
+    $('cards-more').textContent = `Show all ${found.length}`;
+    $('cards-more').classList.toggle('hidden', shown.length === found.length);
   }
 
-  const topicButton = (tag) => {
-    const b = h('button', { type: 'button', className: 'topic-chip', title: `All cards about ${tag}` }, tag);
-    b.addEventListener('click', () => showTopic(tag));
-    return b;
-  };
-
   function cardRow(card) {
-    const links = h('div', { className: 'card-links' });
-    const row = h('details', { className: 'browse-card' },
+    const links = h('div', { className: 'links' });
+    const row = h('details', { className: 'row' },
       h('summary', {},
-        h('span', { className: 'browse-front' }, card.front || '(empty)'),
-        h('span', { className: 'browse-meta' }, card.deck, card.due ? h('strong', {}, 'due') : null)),
-      h('div', { className: 'browse-body' },
-        h('p', { className: 'browse-back' }, card.back || '(empty)'),
-        card.tags.length ? h('div', { className: 'topic-chips' }, ...card.tags.map(topicButton)) : null,
+        h('span', { className: 'row-main' }, card.front || '(empty)'),
+        h('span', { className: 'row-side' }, deckLabel(card.deck), card.due ? h('span', { className: 'due' }, 'due') : null)),
+      h('div', { className: 'row-body' },
+        h('p', { className: 'card-back' }, card.back || '(empty)'),
+        card.tags.length ? h('div', { className: 'topics' }, ...card.tags.map((t) => topicButton(t, () => {
+          selectScope({ deck: 'All', topic: t });
+          $('subject-title').scrollIntoView({ block: 'start' });
+        }))) : null,
         links));
     row.addEventListener('toggle', async () => {
       if (!row.open || links.childElementCount) return;
       try {
-        const data = await ui.api(`/api/cards/${card.id}`);
-        const others = data.otherDecks;
-        links.replaceChildren(h('h4', {}, others.length ? 'Linked in other decks' : 'No links to other decks'),
-          ...(others.length ? [h('ul', {}, ...others.map((l) => h('li', {},
-            h('strong', {}, l.deck), ` ${l.front} `, h('span', { className: 'muted' }, `(${l.shared.join(', ')})`))))] : []));
+        const { otherDecks } = await api(`/api/cards/${card.id}`);
+        links.replaceChildren(otherDecks.length
+          ? h('ul', {}, ...otherDecks.map((l) => h('li', {}, h('strong', {}, `${deckLabel(l.deck)}: `), l.front, ` (${l.shared.join(', ')})`)))
+          : h('p', {}, 'Not linked to cards in other decks.'));
       } catch (e) {
         links.textContent = `Could not load the links: ${e.message}`;
       }
@@ -64,17 +44,7 @@
     return row;
   }
 
-  // A topic across every deck.
-  async function showTopic(tag) {
-    ui.selectDeck('All');
-    await ui.loadTopics();
-    $('cards-topic').value = tag;
-    $('cards-search').value = '';
-    await load();
-    $('config-title').scrollIntoView({ block: 'center' });
-  }
-
-  document.addEventListener('topicsloaded', load);
-  $('cards-topic').addEventListener('change', load);
+  document.addEventListener('scopechange', (e) => { cards = e.detail.cards; everything = false; render(); });
   $('cards-search').addEventListener('input', render);
+  $('cards-more').addEventListener('click', () => { everything = true; render(); });
 })();
