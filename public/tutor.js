@@ -544,7 +544,7 @@
         });
         const text = await res.text();
         let data;
-        try { data = JSON.parse(text); } catch { data = { error: text || `HTTP ${res.status}` }; }
+        try { data = JSON.parse(text); } catch { data = { error: `HTTP ${res.status}` }; }
 
         if (gen !== tutor.pollGen) return;
 

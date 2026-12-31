@@ -105,15 +105,28 @@ function renderCardTextHtml(raw) {
 
 // --- API ---------------------------------------------------------------
 
+// Short message for a failed response. Only our own JSON errors are shown;
+// proxy error pages (HTML) are not.
+function httpErrorMessage(status, body) {
+  if (body && typeof body.error === 'string' && body.error) return body.error.slice(0, 300);
+  if (status === 504 || status === 524) return `The server took too long to answer (HTTP ${status}). Try again in a minute.`;
+  return `The server returned an error (HTTP ${status}).`;
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json' },
     ...opts,
   });
   const text = await res.text();
-  let body;
-  try { body = JSON.parse(text); } catch { body = { error: text }; }
-  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  let body = null;
+  try { body = JSON.parse(text); } catch { /* not JSON, e.g. a proxy page */ }
+  if (!res.ok) {
+    const err = new Error(httpErrorMessage(res.status, body));
+    err.status = res.status;
+    throw err;
+  }
+  if (body === null) throw new Error('Unexpected response from the server. Reload the page and try again.');
   return body;
 }
 
@@ -277,7 +290,8 @@ async function loadDecks() {
       deckStats = Array.isArray(statsRes.decks) ? statsRes.decks : [];
       state.totalCards = Number(statsRes.totalCards) || 0;
       state.totalDue = Number(statsRes.totalDue) || 0;
-    } catch {
+    } catch (e) {
+      if (e.status === 503) throw e; // Anki is down: a second call would only wait again
       const { decks } = await api('/api/decks');
       deckStats = (decks || []).map((name) => ({ name, total: 0, due: 0, lastStudiedAt: null }));
       state.totalCards = 0;

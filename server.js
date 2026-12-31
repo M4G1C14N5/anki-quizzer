@@ -46,6 +46,7 @@ const tutorLib = require('./lib/tutor');
 
 const PORT = parseInt(process.env.PORT || '4318', 10);
 const ANKI_URL = process.env.ANKI_URL || 'http://anki-desktop:8765';
+const ANKI_TIMEOUT_MS = parseInt(process.env.ANKI_TIMEOUT_MS || '8000', 10);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const LAST_RESULTS = path.join(DATA_DIR, 'last-results.json');
 const HISTORY = path.join(DATA_DIR, 'history.jsonl');
@@ -58,6 +59,13 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // --- AnkiConnect helpers -----------------------------------------------
 
+// AnkiConnect did not answer at all (as opposed to answering with an error).
+function ankiUnreachable(message, cause) {
+  const e = new Error(message, { cause });
+  e.code = 'ANKI_UNREACHABLE';
+  return e;
+}
+
 async function anki(action, params = {}, { useHebSchedule = false } = {}) {
   const body = {
     action,
@@ -65,16 +73,27 @@ async function anki(action, params = {}, { useHebSchedule = false } = {}) {
     params,
     ...(useHebSchedule ? { useHebSchedule: true } : {}),
   };
-  const res = await fetch(ANKI_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) {
-    throw new Error(`AnkiConnect HTTP ${res.status} for action=${action}`);
+  let data;
+  try {
+    const res = await fetch(ANKI_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(ANKI_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      throw new Error(`AnkiConnect HTTP ${res.status} for action=${action}`);
+    }
+    data = await res.json();
+  } catch (e) {
+    if (e.name === 'TimeoutError') {
+      throw ankiUnreachable(`Anki is not responding (no answer in ${ANKI_TIMEOUT_MS / 1000}s). Check that Anki is running.`, e);
+    }
+    if (e.message === 'fetch failed') {
+      throw ankiUnreachable("Can't reach Anki. Check that Anki is running.", e);
+    }
+    throw e;
   }
-  const data = await res.json();
   if (data.error) {
     throw new Error(`AnkiConnect error [${action}]: ${data.error}`);
   }
@@ -431,7 +450,8 @@ app.get('/api/decks/stats', async (_req, res, next) => {
             due: Array.isArray(dueIds) ? dueIds.length : 0,
             lastStudiedAt: lastByDeck.get(name) || null,
           };
-        } catch {
+        } catch (e) {
+          if (e.code === 'ANKI_UNREACHABLE') throw e;
           return {
             name,
             total: 0,
@@ -977,9 +997,9 @@ app.post('/api/quiz', async (req, res, next) => {
         const distractorPool = Array.from(poolById.values()).filter(
           (c) => c.back && c.back.trim(),
         );
-        let i = 0;
-        while (labelled.length < count && distractorPool.length) {
-          const cand = distractorPool[i++ % distractorPool.length];
+        // One pass only: a deck with fewer cards than `count` returns fewer cards.
+        for (const cand of distractorPool) {
+          if (labelled.length >= count) break;
           const idStr = String(cand.id);
           if (used.has(idStr)) continue;
           labelled.push({
@@ -1261,7 +1281,9 @@ app.get('/api/history/:index', async (req, res) => {
 // Error handler
 app.use((err, _req, res, _next) => {
   console.error('[error]', err);
-  res.status(500).json({ error: err.message || String(err) });
+  // 503, not 502/504: Cloudflare replaces those bodies with its own HTML page.
+  const status = err.code === 'ANKI_UNREACHABLE' ? 503 : 500;
+  res.status(status).json({ error: err.message || String(err) });
 });
 
 if (require.main === module) {
