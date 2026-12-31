@@ -75,6 +75,9 @@ it('upgrading the database keeps questions, their cards and past quizzes', () =>
   assert.deepEqual(all('PRAGMA foreign_keys'), [[1]]);
   assert.throws(() => db.exec("INSERT INTO question_cards VALUES (99, 1, 'h')"), /FOREIGN KEY/);
   db.close();
+  const before = new DatabaseSync(`${file}.v3`);
+  assert.equal(before.prepare("SELECT count(*) AS n FROM questions WHERE source = 'llm'").get().n, 1, 'a copy from before the upgrade');
+  before.close();
   fs.rmSync(dir, { recursive: true });
 });
 
