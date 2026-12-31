@@ -80,6 +80,7 @@ Quick reference:
 | `LLM_MODEL` | optional | Default `MiniMax-M3`                     |
 | `LLM_CACHE_DIR` | optional          | Cluster cache dir (default `./data/llm-cache`) |
 | `LLM_TIMEOUT_MS` | optional         | Default `30000` (use `90000` for reasoning models) |
+| `ANKI_TIMEOUT_MS` | optional        | Default `8000`; how long to wait for AnkiConnect before a clear 503 |
 | `MC_API_URL` | for Socratic Tutor | Mission Control API base URL (server-side proxy only) |
 | `MC_TUTOR_SECRET` | for Socratic Tutor | Bearer token for Mission Control `/api/tutor/*` |
 | `MC_PUBLIC_URL` | optional | Dashboard link shown for approval/recovery |
