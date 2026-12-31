@@ -14,7 +14,7 @@ Deploy anywhere with Docker.
   - **Recall** — see front → reveal back → rate Again / Hard / Good / Easy
   - **Multiple Choice** — from the question bank, which is made from the cards
   - **Socratic Tutor** — live 1-on-1 Socratic tutoring through Mission Control's `socrates` agent with a live skill map, skill command buttons, and explicit confirmation before applying Anki ratings or adding new cards
-- **Automatic Anki scheduling** — quiz results reschedule cards via AnkiConnect (`setDueDate` + ease adjustment)
+- **Real Anki reviews** — after you confirm, each rating is saved like an answer in Anki itself, and Anki picks the next date
 - **Deck picker** — fetches live deck list from Anki
 - **Quiz history** — persisted locally (JSONL); in-app browser coming soon
 - **Hotkeys** — Space to reveal, 1–4 to rate
@@ -143,21 +143,14 @@ See [docs/DESIGN.md](docs/DESIGN.md) for how questions are made and chosen.
 | `deckNames`       | Populate deck picker                 |
 | `findCards`       | Random card selection by deck query  |
 | `cardsInfo`       | Fetch card fields, interval, ease    |
-| `setDueDate`      | Reschedule cards by rating           |
-| `setEaseFactors`  | Adjust ease (absolute, in 1000ths)   |
+| `notesInfo`       | Tags                                 |
+| `answerCards`     | Save a confirmed rating as a review  |
+| `addNote`         | Add a confirmed card from the tutor  |
 
-### Scheduling Policy
+### Scheduling
 
-| Rating    | Interval effect           | Ease delta |
-|-----------|---------------------------|------------|
-| Again     | Due immediately (day 0)   | −50        |
-| Hard      | Due immediately (day 0)   | −50        |
-| Good      | +1 day                    | 0          |
-| Easy      | +4 days                   | +100       |
-| MC correct | Same as Good             | 0          |
-| MC wrong   | Same as Again            | −50        |
-
----
+Anki's own scheduler decides. A quiz only proposes again, hard, good or easy, and nothing is saved until you confirm.
+A pass on a card that is not due yet is left out unless you choose it, because Anki would push the card far ahead.
 
 ## Files
 
@@ -189,5 +182,4 @@ anki-quizzer/
 ## Known Issues
 
 1. **Cross-network AnkiConnect** — if Anki and the quizzer are on different Docker networks, use the Anki container's host-published port (e.g. `http://192.168.1.x:8764`) instead of the container hostname. See [env-setup.md](references/env-setup.md).
-2. **Sub-minute scheduling** — AnkiConnect only supports day-granularity for `setDueDate`. "Again" and "Hard" use `days: "0"` which marks cards due immediately.
-3. **Cloudflare SSL** — if self-hosting behind Cloudflare, set SSL/TLS mode to "Full" or add an origin SSL certificate for the subdomain.
+2. **Cloudflare SSL** — if self-hosting behind Cloudflare, set SSL/TLS mode to "Full" or add an origin SSL certificate for the subdomain.

@@ -35,7 +35,7 @@ const cardStore = require('./lib/cards');
 const { openDb } = require('./lib/db');
 const { refreshBank } = require('./lib/questions/bank');
 const { createQuiz, getAnswers } = require('./lib/quizzes');
-const { createReview, confirmReview } = require('./lib/reviews');
+const { createReview, confirmReview, isEarly } = require('./lib/reviews');
 const { quizRoutes } = require('./routes/quizzes');
 const { stripHtml } = require('./lib/text');
 
@@ -452,6 +452,8 @@ app.get('/api/tutor/:taskId/messages', async (req, res, next) => {
 
     res.json({
       ...mcRes.body,
+      // Not due yet: the screen leaves a pass on these unticked (see lib/reviews.js).
+      earlyCards: resultCards.map((c) => Number(c.cardId)).filter((id) => isEarly(db, id)),
       meta: meta
         ? {
             deck: meta.deck,
@@ -520,6 +522,7 @@ app.post('/api/tutor/:taskId/apply', async (req, res, next) => {
       const rOut = await ankiWriter.applyRatings(ratings.map((r) => ({ id: r.cardId, rating: r.rating })));
       scheduled = rOut.scheduled;
       ratingFailures = rOut.failures;
+      await cardSync.run().catch((e) => console.warn(`[sync] after tutor apply: ${e.message}`));
     }
 
     let addedNotes = [];
@@ -780,7 +783,10 @@ app.post('/api/finish', async (req, res, next) => {
 // The Confirm button. The only route that changes cards in Anki after a quiz.
 app.post('/api/reviews/:id/confirm', async (req, res, next) => {
   try {
-    res.json(await confirmReview(db, req.params.id, req.body && req.body.ratings, ankiWriter));
+    const result = await confirmReview(db, req.params.id, req.body && req.body.ratings, ankiWriter);
+    // The due dates just changed. The ratings are saved either way.
+    await cardSync.run().catch((e) => console.warn(`[sync] after confirm: ${e.message}`));
+    res.json(result);
   } catch (e) {
     if (e.status >= 400 && e.status < 500) return res.status(e.status).json({ error: e.message, ...e.extra });
     next(e);

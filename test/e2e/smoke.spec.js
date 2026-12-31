@@ -5,6 +5,7 @@ const { startApp } = require('../helpers/app');
 let fake; let app; let errors;
 test.beforeEach(async ({ page }) => {
   fake = await startFakeAnki();
+  for (const c of fake.cards) c.due = true;
   app = await startApp({ ANKI_URL: fake.url });
   errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -48,7 +49,8 @@ test('multiple choice: nothing is saved to Anki until Confirm', async ({ page },
   await page.locator('#anki-confirm-btn').click();
   await expect(page.locator('#anki-review-text')).toHaveText('Saved 3 ratings to Anki.');
   await shot(page, info, 'confirmed');
-  expect(new Set(fake.writes().flatMap((w) => w.params.cards)).size).toBe(3);
+  expect(fake.answered().length).toBe(3);
+  await expect(page.locator('.rating-note', { hasText: 'Next review' })).toHaveCount(3);
 });
 
 test('ending flash cards early shows the review, and it can be declined', async ({ page }, info) => {
