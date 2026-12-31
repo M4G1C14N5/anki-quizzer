@@ -10,7 +10,7 @@ Deploy anywhere with Docker.
 
 ## Features
 
-- **Cards** — see the front, show the back, rate again / hard / good / easy
+- **Cards** — browse a deck or topic, see which cards in other decks each one is linked to, and study from memory: show the back, then rate again / hard / good / easy. Due cards come first
 - **Quiz** — multiple choice, true or false, and short answers you check yourself, made from your cards and stored for reuse. A quiz can cover a deck, a topic, or everything, and mixes in linked cards from other decks
 - **Tutor** — live Socratic tutoring through Mission Control's `socrates` agent, with a skill map
 - **Real Anki reviews** — after you confirm, each rating is saved like an answer in Anki itself, and Anki picks the next date

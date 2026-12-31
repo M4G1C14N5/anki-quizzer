@@ -17,6 +17,7 @@ const state = {
   totalCards: 0,
   totalDue: 0,
   deck: null,
+  topic: '',          // of the cards being studied
   deckSearch: '',
   count: 10,
   section: 'cards',   // 'cards' | 'quiz' | 'tutor'
@@ -40,6 +41,17 @@ function escapeHtml(s) {
   return String(s || '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Builds an element. Text is always set as text, so card content can not add markup.
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k in el) el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...children.filter((c) => c !== null && c !== undefined));
+  return el;
 }
 
 function formatDurationMMSS(ms) {
@@ -488,6 +500,24 @@ slider.addEventListener('input', () => {
 
 $('start-btn').addEventListener('click', startQuiz);
 
+// The topic lists of Cards and Quiz, for the selected deck.
+async function loadTopics() {
+  const { deck } = state;
+  try {
+    const { topics } = await api(`/api/topics?deck=${encodeURIComponent(deck || 'All')}`);
+    if (deck !== state.deck) return; // another deck was picked meanwhile
+    for (const select of [$('cards-topic'), $('quiz-topic')]) {
+      const before = select.value;
+      select.replaceChildren(new Option('All topics', ''), ...topics.map((t) => new Option(
+        t.decks.length > 1 ? `${t.tag} (in ${t.decks.join(', ')})` : t.tag, t.tag,
+      )));
+      select.value = topics.some((t) => t.tag === before) ? before : '';
+    }
+  } catch { /* the deck list already shows that Anki is unreachable */ }
+  document.dispatchEvent(new CustomEvent('topicsloaded'));
+}
+for (const name of ['decksloaded', 'deckselected']) document.addEventListener(name, loadTopics);
+
 // Cards, Quiz and Tutor share the deck list; only the middle panel changes.
 const SECTION_TITLES = { cards: 'Cards', quiz: 'Quiz', tutor: 'Socratic tutor' };
 
@@ -495,6 +525,7 @@ function showSection(name) {
   state.section = name;
   $('config-title').textContent = SECTION_TITLES[name];
   $('daily-options').classList.toggle('hidden', name !== 'cards');
+  $('cards-browser').classList.toggle('hidden', name !== 'cards');
   $('quiz-options').classList.toggle('hidden', name !== 'quiz');
   $('tutor-options').classList.toggle('hidden', name !== 'tutor');
   // A tutoring session needs one deck.
@@ -537,6 +568,7 @@ function setModeUI() {
 
 async function startQuiz() {
   state.deck = state.deck || $('deck-select').value || 'All';
+  state.topic = $('cards-topic').value;
   state.count = parseInt(slider.value, 10);
   state.cards = [];
   state.idx = 0;
@@ -549,11 +581,11 @@ async function startQuiz() {
   try {
     const data = await api('/api/quiz', {
       method: 'POST',
-      body: JSON.stringify({ deck: state.deck, count: state.count }),
+      body: JSON.stringify({ deck: state.deck, tag: state.topic, count: state.count }),
     });
     state.cards = data.cards || [];
     if (!state.cards.length) {
-      alert(data.message || 'No cards found in this deck.');
+      alert(data.message || 'No cards found.');
       hideLoading();
       $('start-btn').disabled = false;
       return;
@@ -735,6 +767,7 @@ async function finishQuiz() {
     }));
     const payload = {
       deck: state.deck,
+      tag: state.topic,
       count: state.cards.length,
       quiz: quizPayload,
       results: state.results.map(({ id, rating }) => ({ id, rating })),
@@ -1178,9 +1211,10 @@ async function retakeFromHistory() {
 
   if (!state.decks.length) await loadDecks();
 
-  if (entry.deck && (entry.deck === 'All' || state.decks.includes(entry.deck))) {
-    selectDeck(entry.deck);
-  }
+  const [deck, tag] = [entry.scopeDeck || entry.deck, entry.tag || ''];
+  if (deck === 'All' || state.decks.includes(deck)) selectDeck(deck);
+  await loadTopics();
+  $('cards-topic').value = tag;
   if (entry.mode === 'mixed' || entry.mode === 'mc') {
     const scope = entry.scope || { deck: entry.deck, types: ['mc'] };
     return window.MixedQuiz.start({ ...scope, count: entry.requested || 10 });
@@ -1209,6 +1243,9 @@ window.AnkiQuizzer = {
     if (ok) await loadDecks();
   },
   openHistoryList,
+  h,
+  selectDeck,
+  loadTopics,
   showSection,
   showAnkiReview,
   hideAnkiReview,
