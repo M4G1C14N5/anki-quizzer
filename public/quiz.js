@@ -11,38 +11,13 @@
   let index = 0;
   let busy = false;
 
-  // Text is always set as text, so card content can not add markup.
-  function h(tag, props = {}, ...children) {
-    const el = document.createElement(tag);
-    for (const [k, v] of Object.entries(props)) {
-      if (k in el) el[k] = v;
-      else el.setAttribute(k, v);
-    }
-    el.append(...children.filter((c) => c !== null && c !== undefined));
-    return el;
-  }
-
+  const { h } = ui;
   const post = (path, body = {}) => ui.api(path, { method: 'POST', body: JSON.stringify(body) });
   const remember = (id) => { try { if (id) localStorage.setItem(STORAGE_KEY, id); else localStorage.removeItem(STORAGE_KEY); } catch { /* private mode */ } };
   const remembered = () => { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } };
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   // --- Setup -------------------------------------------------------------
-
-  async function loadTopics() {
-    const deck = ui.getSelectedDeck();
-    const select = $('quiz-topic');
-    const before = select.value;
-    try {
-      const { topics } = await ui.api(`/api/topics?deck=${encodeURIComponent(deck || 'All')}`);
-      if (deck !== ui.getSelectedDeck()) return; // another deck was picked meanwhile
-      select.replaceChildren(new Option('All topics', ''), ...topics.map((t) => new Option(
-        t.decks.length > 1 ? `${t.tag} (in ${t.decks.join(', ')})` : t.tag, t.tag,
-      )));
-      select.value = topics.some((t) => t.tag === before) ? before : '';
-    } catch { /* the deck list already shows that Anki is unreachable */ }
-    updateSetup();
-  }
 
   const chosenTypes = () => [...document.querySelectorAll('input[name="question-type"]:checked')].map((c) => c.value);
 
@@ -290,7 +265,7 @@
   $('quiz-topic').addEventListener('change', updateSetup);
   $('quiz-count').addEventListener('input', updateSetup);
   for (const c of document.querySelectorAll('input[name="question-type"]')) c.addEventListener('change', updateSetup);
-  for (const name of ['decksloaded', 'deckselected']) document.addEventListener(name, loadTopics);
+  document.addEventListener('topicsloaded', updateSetup);
   document.addEventListener('screenchange', (e) => { if (e.detail.screen === 'setup') offerResume(); });
 
   // Letters pick an option; Enter moves on through the focused button.

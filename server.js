@@ -12,11 +12,11 @@
 //   GET  /api/health/full         -> same, with actual AnkiConnect probe
 //   GET  /api/decks               -> { decks: [...] }
 //   GET  /api/cards?deck=&tag=    -> cards from the local copy, with tags
-//   GET  /api/cards/:id           -> { card, links } (links = cards sharing tags)
+//   GET  /api/cards/:id           -> { card, links, otherDecks } (cards sharing tags; otherDecks only the real links outside its deck)
 //   GET  /api/topics?deck=        -> tags, the decks they connect and their weight
 //   POST /api/quizzes ...         -> mixed quizzes from the question bank, see routes/quizzes.js
-//   POST /api/quiz {deck, count} -> cards to go through from memory
-//   POST /api/finish {deck, count, results:[{id, rating}], quiz?:[...]}
+//   POST /api/quiz {deck, tag?, count} -> cards to go through from memory
+//   POST /api/finish {deck, tag?, count, results:[{id, rating}], quiz?:[...]}
 //        -> saves to history, returns { saved, review } with the ratings to confirm. Never writes to Anki.
 //   POST /api/reviews/:id/confirm {ratings:[{cardId, rating}]} -> writes the confirmed ratings to Anki
 //   GET  /api/last-results        -> last quiz summary
@@ -247,7 +247,9 @@ app.get('/api/cards/:id', async (req, res, next) => {
     const sync = await cardSync.ensureFresh();
     const card = cardStore.getCard(db, Number(req.params.id) || 0);
     if (!card) return res.status(404).json({ error: 'No such card.' });
-    res.json({ card, links: cardStore.linkedCards(db, card.id), stale: sync.stale });
+    const otherDecks = cardStore.linkedCards(db, card.id, { limit: 5, otherDecks: true })
+      .filter((c) => c.strength >= cardStore.MIN_LINK);
+    res.json({ card, links: cardStore.linkedCards(db, card.id), otherDecks, stale: sync.stale });
   } catch (e) { next(e); }
 });
 
@@ -637,9 +639,10 @@ app.post('/api/quiz', async (req, res, next) => {
     const deck = (req.body && req.body.deck) || 'All';
     const count = Math.max(1, Math.min(50, parseInt(req.body && req.body.count, 10) || 10));
     await cardSync.ensureFresh();
-    const inDeck = cardStore.listCards(db, { deck: queryText(deck) });
-    if (!inDeck.length) return res.json({ deck, count, cards: [], message: 'No cards found in this deck.' });
-    const cards = shuffleInPlace(inDeck).slice(0, count).map((c) => ({
+    const inScope = cardStore.listCards(db, { deck: queryText(deck), tag: queryText(req.body && req.body.tag) });
+    if (!inScope.length) return res.json({ deck, count, cards: [], message: 'No cards found here.' });
+    // Due cards first: those are the reviews Anki is waiting for.
+    const cards = shuffleInPlace(inScope).sort((a, b) => b.due - a.due).slice(0, count).map((c) => ({
       id: c.id, front: c.front, back: c.back, tags: c.tags, interval: c.interval, ease: c.factor, deckName: c.deck,
     }));
     res.json({ deck, count, cards });
@@ -654,6 +657,7 @@ async function saveHistory(entry) {
 app.post('/api/finish', async (req, res, next) => {
   try {
     const { deck, count, results, quiz } = req.body || {};
+    const tag = queryText(req.body && req.body.tag);
     if (!Array.isArray(results) || !results.length) {
       return res.status(400).json({ error: 'results must be a non-empty array' });
     }
@@ -666,7 +670,9 @@ app.post('/api/finish', async (req, res, next) => {
     for (const { rating } of results) byRating[rating] = (byRating[rating] || 0) + 1;
     const summary = {
       finishedAt: new Date().toISOString(),
-      deck: deck || 'All',
+      deck: tag ? (queryText(deck) ? `${deck} (#${tag})` : `#${tag}`) : deck || 'All',
+      scopeDeck: deck || 'All',
+      tag,
       mode: 'recall',
       sessionType: 'daily',
       requested: count || results.length,

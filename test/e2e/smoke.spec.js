@@ -16,7 +16,10 @@ test.afterEach(async () => {
   expect(errors).toEqual([]);
 });
 
-const shot = (page, info, name) => page.screenshot({ path: `test-results/screenshots/${info.project.name}-${name}.png`, fullPage: true });
+const shot = async (page, info, name) => {
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-${name}.png`, fullPage: true });
+};
 const fits = async (page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
 const pickDeck = (page, name) => page.locator('.deck-card', { hasText: name }).click();
@@ -103,6 +106,28 @@ test('only the chosen types, and an open quiz can be resumed', async ({ page }) 
   await expect(page.locator('#mixed-count')).toHaveText('Question 2 of 3');
   await page.locator('#mixed-end').click();
   await expect(page.locator('#card-list .rating-select')).toHaveValue('again');
+  expect(fake.writes()).toEqual([]);
+});
+
+test('browse cards, follow a topic to other decks, and study it', async ({ page }, info) => {
+  await page.goto(app.base);
+  await pickDeck(page, 'UFW');
+  await expect(page.locator('#cards-summary')).toHaveText('4 cards, 4 due');
+  const card = page.locator('.browse-card', { hasText: 'What is UFW?' });
+  await card.locator('summary').click();
+  await expect(card.locator('.card-links li').first()).toContainText('Docker');
+  await shot(page, info, 'cards-browse');
+  await fits(page);
+
+  await card.locator('.topic-chip', { hasText: 'firewall-concepts' }).click();
+  await expect(page.locator('#cards-summary')).toHaveText('3 cards, 3 due');
+  await expect(page.locator('#cards-topic')).toHaveValue('firewall-concepts');
+  await expect(page.locator('.browse-card', { hasText: 'port mapping' })).toBeVisible();
+  await page.locator('#cards-search').fill('iptables');
+  await expect(page.locator('.browse-card')).toHaveCount(2);
+
+  await page.locator('#start-btn').click();
+  await expect(page.locator('#q-total')).toHaveText('3');
   expect(fake.writes()).toEqual([]);
 });
 

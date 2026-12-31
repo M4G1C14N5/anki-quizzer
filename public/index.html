@@ -156,8 +156,12 @@
         <!-- Flash Cards Configuration -->
         <div id="daily-options" class="config-box">
           <div class="param-group">
+            <label for="cards-topic" class="field-eyebrow">Topic</label>
+            <select id="cards-topic" class="styled-select"><option value="">All topics</option></select>
+          </div>
+          <div class="param-group">
             <div class="param-label-row">
-              <label for="count-slider" class="field-eyebrow">QUESTIONS</label>
+              <label for="count-slider" class="field-eyebrow">How many</label>
               <span class="count-readout"><output id="count-value">10</output> cards</span>
             </div>
             <div class="slider-wrap">
@@ -168,6 +172,16 @@
           <div class="config-cta" id="quiz-start-actions">
             <button type="button" id="start-btn" class="btn-primary w-full" disabled>Start cards</button>
           </div>
+        </div>
+
+        <!-- The cards of the chosen deck and topic -->
+        <div id="cards-browser" class="cards-browser">
+          <div class="cards-browser-head">
+            <h3 id="cards-summary" class="dash-heading" role="status"></h3>
+            <input type="search" id="cards-search" class="cards-search" placeholder="Search these cards" aria-label="Search these cards">
+          </div>
+          <p id="cards-stale" class="muted small hidden">Anki can't be reached, so this is the last saved copy.</p>
+          <div id="cards-list" class="browse-list"></div>
         </div>
 
         <!-- Quiz Configuration -->
@@ -898,6 +912,7 @@
 </main>
 
 <script src="/app.js" defer></script>
+<script src="/cards.js" defer></script>
 <script src="/quiz.js" defer></script>
 <script src="/tutor.js" defer></script>
 </body>

@@ -39,6 +39,24 @@ describe('/api/quiz, cards to go through from memory', () => {
     assert.deepEqual(card.tags, ['docker-basics', 'dockerfile']);
   });
 
+  it('covers a topic across decks, due cards first', async () => {
+    const { cards } = await (await postQuiz(app.base, { deck: 'All', tag: 'firewall-concepts', count: 2 })).json();
+    const topic = fake.cards.filter((c) => c.tags.includes('firewall-concepts'));
+    assert.equal(topic.filter((c) => c.due).length, 1);
+    assert.equal(cards[0].id, topic.find((c) => c.due).id);
+    const all = (await (await postQuiz(app.base, { deck: 'All', tag: 'firewall-concepts', count: 20 })).json()).cards;
+    assert.deepEqual([...new Set(all.map((c) => c.deckName))].sort(), ['Docker', 'UFW']);
+  });
+
+  it('finds links to other decks, even when the own deck has more', async () => {
+    const get = async (id) => (await fetch(`${app.base}/api/cards/${id}`)).json();
+    const ufw = await get(fake.cards.find((c) => c.front === 'What is UFW?').id);
+    assert.ok(ufw.otherDecks.length && ufw.otherDecks.every((c) => c.deck !== 'UFW'));
+    const pwd = await get(fake.cards.find((c) => c.front === 'pwd').id);
+    assert.ok(pwd.links.some((c) => c.deck !== 'Linux'));
+    assert.deepEqual(pwd.otherDecks, [], 'sharing only cli-basics is not a link');
+  });
+
   it('says so when there is nothing in the deck', async () => {
     const res = await (await postQuiz(app.base, { deck: 'Nope', count: 5 })).json();
     assert.deepEqual(res.cards, []);
