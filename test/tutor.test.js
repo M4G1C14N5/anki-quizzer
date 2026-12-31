@@ -146,7 +146,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
             ];
             break;
           case 'findCards':
-            result = [101, 102];
+            result = String(parsed.params?.query || '').includes('is:due') ? [101] : [101, 102];
             break;
           case 'cardsInfo':
             result = (parsed.params.cards || []).map((id) => ({
@@ -372,6 +372,18 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     const nextPrev = await fetch(`${appBaseUrl}/api/tutor/preview?deck=UFW&tag=firewall-concepts`);
     const nextPrevData = await nextPrev.json();
     assert.deepEqual(nextPrevData.savedSkills, [{ name: 'UFW basics', level: 4 }]);
+  });
+
+  it('returns per-deck total and due counts from /api/decks/stats', async () => {
+    const res = await fetch(`${appBaseUrl}/api/decks/stats`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.decks.length, 2);
+    assert.equal(data.decks[0].name, 'UFW');
+    assert.equal(data.decks[0].total, 2);
+    assert.equal(data.decks[0].due, 1);
+    assert.equal(data.totalCards, 4);
+    assert.equal(data.totalDue, 2);
   });
 
   it('skip endpoint never writes to Anki', async () => {

@@ -370,6 +370,8 @@ app.get('/api/health/full', async (_req, res) => {
     ankiUrl: ANKI_URL,
     ankiVersion: ok.version || null,
     tutorConfigured: tutorCfg.configured,
+    llmConfigured: Boolean(process.env.LLM_API_KEY),
+    llmModel: process.env.LLM_MODEL || null,
     error: ok.error || null,
     port: PORT,
     time: new Date().toISOString(),
@@ -380,6 +382,72 @@ app.get('/api/decks', async (_req, res, next) => {
   try {
     const decks = await anki('deckNames');
     res.json({ decks });
+  } catch (e) { next(e); }
+});
+
+app.get('/api/decks/stats', async (_req, res, next) => {
+  try {
+    const deckNames = (await anki('deckNames')) || [];
+
+    // Read local history to attach real lastStudiedAt timestamps per deck
+    const lastByDeck = new Map();
+    try {
+      const buf = await fsp.readFile(HISTORY, 'utf8');
+      for (const line of buf.split('\n')) {
+        if (!line) continue;
+        try {
+          const entry = JSON.parse(line);
+          const rawDeck = typeof entry.deck === 'string' ? entry.deck.trim() : '';
+          if (!rawDeck || !entry.finishedAt) continue;
+          // Strip optional " (#tag)" suffix from tutor labels so deck matches
+          const baseDeck = rawDeck.replace(/\s*\(#[^)]+\)\s*$/, '').trim();
+          const prev = lastByDeck.get(baseDeck);
+          if (!prev || String(entry.finishedAt) > String(prev)) {
+            lastByDeck.set(baseDeck, entry.finishedAt);
+          }
+        } catch {
+          // ignore malformed line
+        }
+      }
+    } catch {
+      // no history file yet
+    }
+
+    // Fetch total & due counts via AnkiConnect findCards in bounded batches
+    const CONCURRENCY = 6;
+    const stats = new Array(deckNames.length);
+    for (let i = 0; i < deckNames.length; i += CONCURRENCY) {
+      const slice = deckNames.slice(i, i + CONCURRENCY);
+      const batch = await Promise.all(slice.map(async (name) => {
+        const escaped = tutorLib.escapeAnkiTerm(name);
+        try {
+          const [allIds, dueIds] = await Promise.all([
+            anki('findCards', { query: `deck:"${escaped}"` }),
+            anki('findCards', { query: `deck:"${escaped}" is:due` }),
+          ]);
+          return {
+            name,
+            total: Array.isArray(allIds) ? allIds.length : 0,
+            due: Array.isArray(dueIds) ? dueIds.length : 0,
+            lastStudiedAt: lastByDeck.get(name) || null,
+          };
+        } catch {
+          return {
+            name,
+            total: 0,
+            due: 0,
+            lastStudiedAt: lastByDeck.get(name) || null,
+          };
+        }
+      }));
+      for (let j = 0; j < batch.length; j++) {
+        stats[i + j] = batch[j];
+      }
+    }
+
+    const totalCards = stats.reduce((sum, d) => sum + d.total, 0);
+    const totalDue = stats.reduce((sum, d) => sum + d.due, 0);
+    res.json({ decks: stats, totalCards, totalDue });
   } catch (e) { next(e); }
 });
 

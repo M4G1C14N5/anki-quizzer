@@ -1,17 +1,17 @@
 // Socratic Tutor frontend logic (vanilla JS, talks to /api/tutor/* proxy).
-// Never writes to Anki until Tom explicitly clicks "Confirm & apply to Anki".
+// Preserves the tutor API contract and never writes to Anki until explicit confirmation.
 
 (function () {
   const $ = (id) => document.getElementById(id);
   const STORAGE_KEY = 'ankiQuizzer.activeTutor';
   const STALLED_THRESHOLD_MS = 90_000;
   const LEVEL_LABELS = [
-    'unaware',
-    'heard of it',
-    'can follow along',
-    'can do with help',
-    'independent',
-    'mastery',
+    'Unaware',
+    'Heard of it',
+    'Can follow along',
+    'Can do with help',
+    'Independent',
+    'Mastery',
   ];
   const EASE_OPTIONS = [
     { value: 1, label: '1 - Again', cls: 'again' },
@@ -33,11 +33,11 @@
     tag: null,
     target: 4,
     harness: 'claude',
-    sessionState: null, // waiting_approval | queued | starting | live | interrupted | completed | failed | stopped | blocked
+    sessionState: null,
     cursor: 0,
-    messages: [], // [{ seq, role, kind, text, data, at }]
+    messages: [],
     seenSeqs: new Set(),
-    skills: [], // [{ name, level, before, note }]
+    skills: [],
     result: null,
     cardsById: {},
     applied: null,
@@ -63,15 +63,16 @@
     return bridge().escapeHtml(s);
   }
 
+  function harnessDisplayName(h) {
+    return h === 'agy' ? 'Agy' : 'Claude';
+  }
+
   // --- Safe Markdown renderer (escapes HTML first) ----------------------
 
   function renderInlineMarkdown(escaped) {
     let out = escaped;
-    // Inline code
     out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
-    // Bold
     out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    // Italic
     out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
     return out;
   }
@@ -79,7 +80,7 @@
   function renderMarkdown(rawText) {
     const text = String(rawText || '').replace(/\r\n/g, '\n');
     const codeBlocks = [];
-    const placeholderText = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_m, lang, code) => {
+    const placeholderText = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
       const idx = codeBlocks.length;
       codeBlocks.push({ lang: lang || '', code: code.replace(/\n$/, '') });
       return `\u0000CODEBLOCK_${idx}\u0000`;
@@ -116,7 +117,6 @@
         continue;
       }
 
-      // Restore any inline codeblock placeholders within paragraphs
       const para = renderInlineMarkdown(trimmed)
         .replace(/\n/g, '<br>')
         .replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_m, idx) => {
@@ -135,7 +135,7 @@
     const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
     const mins = Math.floor(totalSec / 60);
     const secs = totalSec % 60;
-    return `${mins}:${String(secs).padStart(2, '0')}`;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
 
   function formatTime(iso) {
@@ -151,6 +151,33 @@
     const clamped = Math.max(0, Math.min(max, Number(level) || 0));
     const filled = Math.round((clamped / max) * width);
     return '\u2588'.repeat(filled) + '\u2591'.repeat(width - filled);
+  }
+
+  function renderStarsHtml(level) {
+    const lvl = Math.max(0, Math.min(5, Number(level) || 0));
+    const filled = '★'.repeat(lvl);
+    const empty = '☆'.repeat(5 - lvl);
+    return `<span class="skill-stars" aria-label="${lvl} out of 5 stars"><span class="star-filled">${filled}</span><span class="star-empty">${empty}</span></span>`;
+  }
+
+  function computeOverallPct(skills) {
+    if (!skills || !skills.length) return null;
+    const sum = skills.reduce((acc, s) => acc + Math.max(0, Math.min(5, Number(s.level) || 0)), 0);
+    return Math.round((sum / (skills.length * 5)) * 100);
+  }
+
+  function computeSessionDeltaPct(skills) {
+    if (!skills || !skills.length) return null;
+    const hasAnyBefore = skills.some((s) => s.before != null);
+    if (!hasAnyBefore) return null;
+    const beforeSum = skills.reduce((acc, s) => {
+      const b = s.before != null ? Number(s.before) : Number(s.level);
+      return acc + Math.max(0, Math.min(5, b || 0));
+    }, 0);
+    const afterSum = skills.reduce((acc, s) => acc + Math.max(0, Math.min(5, Number(s.level) || 0)), 0);
+    const beforePct = Math.round((beforeSum / (skills.length * 5)) * 100);
+    const afterPct = Math.round((afterSum / (skills.length * 5)) * 100);
+    return afterPct - beforePct;
   }
 
   function makeClientId() {
@@ -236,9 +263,9 @@
     banner.classList.remove('hidden');
   }
 
-  function syncTutorDecks(decks) {
+  function syncTutorDecks(decks, preferredDeck) {
     const sel = $('tutor-deck-select');
-    const prev = sel.value;
+    const prev = preferredDeck || sel.value;
     sel.innerHTML = '';
 
     if (!decks || !decks.length) {
@@ -301,7 +328,7 @@
         tagSel.value = prevTag;
       }
       tagSel.disabled = false;
-    } catch (e) {
+    } catch {
       tagSel.innerHTML = '<option value="">Could not load tags</option>';
       tagSel.disabled = false;
     }
@@ -318,7 +345,7 @@
     if ((!deck || deck === 'All') && !tag) {
       tutor.previewCardCount = 0;
       tutor.savedSkills = [];
-      previewEl.textContent = 'Select a specific deck or pick a tag to preview matching cards.';
+      previewEl.textContent = 'Select a specific deck on the left or pick a tag to preview matching cards.';
       updateStartButtonState();
       return;
     }
@@ -383,6 +410,8 @@
     $('tutor-poll-error').classList.add('hidden');
     $('tutor-stalled-banner').classList.add('hidden');
     $('tutor-error-banner').classList.add('hidden');
+    $('tutor-active-workspace').classList.remove('hidden');
+    $('tutor-mobile-bar').classList.remove('hidden');
     $('tutor-startup-panel').classList.remove('hidden');
     $('tutor-chat-panel').classList.add('hidden');
     $('tutor-result-panel').classList.add('hidden');
@@ -391,6 +420,8 @@
     $('tutor-history-list').innerHTML = '';
     $('tutor-history-details').classList.add('hidden');
     $('tutor-history-details').open = false;
+    $('tutor-desktop-history-count').textContent = '0';
+    $('tutor-desktop-history-list').innerHTML = '<div class="muted small">Earlier turns will appear here as the dialogue progresses.</div>';
   }
 
   async function startTutorSession() {
@@ -417,7 +448,6 @@
       const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
 
       if (res.status === 409 && data.taskId) {
-        // An open session already exists — offer instant rejoin!
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
           taskId: data.taskId,
           deck: deck || 'Active session',
@@ -428,6 +458,7 @@
           startedAt: Date.now(),
         }));
         refreshRejoinBanner();
+        bridge().refreshDashboard();
         errBox.textContent = `${data.error || 'A tutoring session is already open.'} Click "Rejoin session" above to continue it.`;
         errBox.classList.remove('hidden');
         return;
@@ -450,12 +481,12 @@
       errBox.textContent = e.message || 'Failed to start tutoring session.';
       errBox.classList.remove('hidden');
     } finally {
-      btn.textContent = 'Start tutoring';
+      btn.textContent = 'Launch Socratic Tutor →';
       updateStartButtonState();
     }
   }
 
-  function openTutorSession({ taskId, deck, deckName, tag, target, harness, initialState = 'starting' }) {
+  function openTutorSession({ taskId, deck, deckName, tag, target, harness, initialState = 'starting', startedAt = null }) {
     resetActiveSessionState();
     tutor.taskId = taskId;
     tutor.deck = deck || 'Tutoring session';
@@ -464,13 +495,13 @@
     tutor.target = target || 4;
     tutor.harness = harness || 'claude';
     tutor.sessionState = initialState;
-    tutor.startedWatchingAt = Date.now();
+    tutor.startedWatchingAt = startedAt && Number.isFinite(Number(startedAt)) ? Number(startedAt) : Date.now();
 
     saveActiveToStorage();
+    bridge().showScreen('tutor');
     renderSessionHeader();
     renderSkillMap();
     renderStateView();
-    bridge().showScreen('tutor');
     startTicker();
     startPolling();
   }
@@ -532,7 +563,6 @@
         $('tutor-poll-error').classList.add('hidden');
         ingestPollResponse(data);
 
-        // Stop polling on terminal or halted states
         if (['completed', 'failed', 'stopped', 'blocked', 'interrupted'].includes(tutor.sessionState)) {
           return;
         }
@@ -563,6 +593,10 @@
       if (data.meta.target) tutor.target = data.meta.target;
       if (data.meta.harness) tutor.harness = data.meta.harness;
       if (data.meta.applied) tutor.applied = data.meta.applied;
+      if (data.meta.startedAt) {
+        const parsedStart = Date.parse(data.meta.startedAt);
+        if (Number.isFinite(parsedStart)) tutor.startedWatchingAt = parsedStart;
+      }
     } else if (data.session && data.session.title && tutor.deck === 'Tutoring session') {
       tutor.deck = data.session.title.replace(/^Tutoring session:\s*/i, '');
     }
@@ -608,7 +642,6 @@
       tutor.sessionState = data.session.state;
     }
 
-    // Track whether we are waiting for Socrates to reply
     const chatMsgs = tutor.messages.filter((m) => m.kind === 'message');
     const lastChat = chatMsgs.length ? chatMsgs[chatMsgs.length - 1] : null;
     if (lastChat && lastChat.role === 'student' && tutor.sessionState === 'live') {
@@ -630,17 +663,20 @@
     renderStateView();
   }
 
-  // A map message carries the whole map, so it replaces it. A result lists only the skills
-  // the session changed, so merge: keep the other skills where they were.
+  // A map message carries the whole map, so it replaces it. A result lists only changed
+  // skills, so merge to keep the full final skill map intact.
   function updateSkills(incomingSkills, { merge = false } = {}) {
-    const prevByName = new Map(tutor.skills.map((s) => [s.name, s.level]));
+    const prevByName = new Map(tutor.skills.map((s) => [s.name, s]));
     const updated = incomingSkills.map((s) => {
-      const prevLevel = s.before != null ? s.before : (prevByName.has(s.name) ? prevByName.get(s.name) : null);
+      const prev = prevByName.get(s.name);
+      const prevBefore = s.before != null
+        ? Number(s.before)
+        : (prev && prev.before != null ? prev.before : (prev ? prev.level : null));
       return {
         name: s.name,
         level: Number(s.level) || 0,
-        before: prevLevel,
-        note: s.note || null,
+        before: prevBefore,
+        note: s.note || (prev ? prev.note : null) || null,
       };
     });
     if (!merge) {
@@ -671,9 +707,12 @@
   function updateElapsedAndStalled() {
     if (!tutor.taskId) return;
     const now = Date.now();
+    const elapsed = now - (tutor.startedWatchingAt || now);
+
+    const bigTimer = $('tutor-elapsed-big');
+    if (bigTimer) bigTimer.textContent = `${formatDuration(elapsed)} elapsed`;
 
     if (['waiting_approval', 'queued', 'starting'].includes(tutor.sessionState)) {
-      const elapsed = now - (tutor.startedWatchingAt || now);
       $('tutor-startup-elapsed').textContent = `${formatDuration(elapsed)} elapsed`;
 
       if (tutor.sessionState !== 'waiting_approval' && elapsed >= STALLED_THRESHOLD_MS) {
@@ -711,55 +750,90 @@
 
   // --- Rendering: Header, State Views, Chat, Skill Map ------------------
 
+  function getTutorTurnCount() {
+    return tutor.messages.filter((m) => m.kind === 'message' && m.role === 'tutor').length;
+  }
+
   function renderSessionHeader() {
-    $('tutor-session-title').textContent = tutor.deck || 'Tutoring session';
-    $('tutor-target-badge').textContent = `Target ${tutor.target}/5`;
-    $('tutor-harness-badge').textContent = tutor.harness || 'claude';
+    const isCompleted = tutor.sessionState === 'completed';
+    const harnessName = harnessDisplayName(tutor.harness);
+    const targetLabel = tutor.target === 5 ? 'Full Mastery' : 'Independent';
+    const turns = getTutorTurnCount();
+
+    bridge().setTutorHeader({
+      activeStep: isCompleted ? 'review' : 'active',
+      deck: tutor.deck || 'Tutoring Session',
+      subtitle: `Target Level ${tutor.target}: ${targetLabel} / ${harnessName} AI Tutor`,
+      showContext: !isCompleted,
+    });
+
+    $('tutor-harness-label').textContent = harnessName;
+    $('tutor-target-title').textContent = `Level ${tutor.target} (${targetLabel})`;
+    $('tutor-target-desc').textContent = tutor.target === 5
+      ? 'Handle edge cases, adversarial checks, and teach it'
+      : 'Solve and explain concepts without hints';
+
+    $('tutor-mobile-title').textContent = tutor.deck || 'Tutoring session';
+    $('tutor-mobile-target').textContent = `Target ${tutor.target}/5`;
+    $('tutor-mobile-harness').textContent = harnessName;
+    $('tutor-mobile-turn').textContent = turns > 0 ? `Turn ${turns}` : 'Starting';
 
     const dot = $('tutor-state-dot');
     const text = $('tutor-state-text');
     const pill = $('tutor-state-pill');
+    const turnMeta = $('tutor-turn-meta');
 
     const chatMsgs = tutor.messages.filter((m) => m.kind === 'message');
     const lastChat = chatMsgs.length ? chatMsgs[chatMsgs.length - 1] : null;
     const waitingReply = tutor.sessionState === 'live' && lastChat && lastChat.role === 'student';
 
     const stateMeta = {
-      waiting_approval: { label: 'Waiting for approval', cls: 'warn', dotCls: 'dot warn' },
+      waiting_approval: { label: 'Needs approval', cls: 'warn', dotCls: 'dot warn' },
       queued: { label: 'Queued', cls: 'info', dotCls: 'dot pulse' },
-      starting: { label: 'Starting tutor...', cls: 'info', dotCls: 'dot pulse' },
+      starting: { label: 'Starting', cls: 'info', dotCls: 'dot pulse' },
       live: waitingReply
-        ? { label: 'Socrates thinking...', cls: 'info', dotCls: 'dot pulse' }
+        ? { label: 'Thinking...', cls: 'info', dotCls: 'dot pulse' }
         : { label: 'Your turn', cls: 'ok', dotCls: 'dot ok' },
       completed: { label: 'Completed', cls: 'ok', dotCls: 'dot ok' },
       interrupted: { label: 'Interrupted', cls: 'bad', dotCls: 'dot bad' },
       failed: { label: 'Failed', cls: 'bad', dotCls: 'dot bad' },
       stopped: { label: 'Stopped', cls: 'bad', dotCls: 'dot bad' },
       blocked: { label: 'Blocked', cls: 'bad', dotCls: 'dot bad' },
-    }[tutor.sessionState] || { label: 'Connecting...', cls: 'info', dotCls: 'dot pulse' };
+    }[tutor.sessionState] || { label: 'Connecting', cls: 'info', dotCls: 'dot pulse' };
 
     dot.className = stateMeta.dotCls;
     text.textContent = stateMeta.label;
     pill.className = `tutor-state-pill ${stateMeta.cls}`;
+    if (turnMeta) {
+      turnMeta.textContent = turns > 0
+        ? `Turn ${turns} · ${stateMeta.label}`
+        : `${stateMeta.label}...`;
+    }
   }
 
   function renderStateView() {
     const st = tutor.sessionState;
+    const activeWorkspace = $('tutor-active-workspace');
+    const mobileBar = $('tutor-mobile-bar');
     const startupPanel = $('tutor-startup-panel');
     const chatPanel = $('tutor-chat-panel');
     const resultPanel = $('tutor-result-panel');
     const errorBanner = $('tutor-error-banner');
 
-    // Completed view
+    // Completed view -> Review & Sync screen
     if (st === 'completed') {
-      startupPanel.classList.add('hidden');
-      chatPanel.classList.add('hidden');
+      activeWorkspace.classList.add('hidden');
+      mobileBar.classList.add('hidden');
       errorBanner.classList.add('hidden');
       $('tutor-stalled-banner').classList.add('hidden');
       resultPanel.classList.remove('hidden');
       renderCompletionPanel();
       return;
     }
+
+    activeWorkspace.classList.remove('hidden');
+    mobileBar.classList.remove('hidden');
+    resultPanel.classList.add('hidden');
 
     // Halted / error states
     if (['interrupted', 'failed', 'stopped', 'blocked'].includes(st)) {
@@ -783,7 +857,7 @@
         },
       }[st];
       showErrorBanner(copy.title, copy.desc);
-      // Keep chat visible (read-only) if messages already arrived; otherwise hide startup spinner
+
       const hasTutorMsg = tutor.messages.some((m) => m.role === 'tutor' && m.kind === 'message');
       startupPanel.classList.toggle('hidden', hasTutorMsg);
       if (!hasTutorMsg) {
@@ -792,17 +866,12 @@
         $('tutor-startup-desc').textContent = copy.desc;
       }
       chatPanel.classList.toggle('hidden', !hasTutorMsg);
-      if (hasTutorMsg) {
-        renderChatView(true);
-      }
-      resultPanel.classList.add('hidden');
+      if (hasTutorMsg) renderChatView(true);
       return;
     }
 
     errorBanner.classList.add('hidden');
-    resultPanel.classList.add('hidden');
 
-    // Startup states before first tutor message
     const hasTutorMsg = tutor.messages.some((m) => m.role === 'tutor' && m.kind === 'message');
     if (['waiting_approval', 'queued', 'starting'].includes(st) || !hasTutorMsg) {
       startupPanel.classList.remove('hidden');
@@ -826,7 +895,6 @@
       return;
     }
 
-    // Live chat view
     startupPanel.classList.add('hidden');
     chatPanel.classList.remove('hidden');
     renderChatView(false);
@@ -848,8 +916,10 @@
       $('tutor-question-time').textContent = formatTime(currentTutorMsg.at);
     }
 
-    // Collapsible previous turns (everything strictly before the latest tutor message)
+    // Previous turns (everything strictly before the latest tutor message)
     const historyMsgs = lastTutorIdx > 0 ? chatMsgs.slice(0, lastTutorIdx) : [];
+
+    // Mobile collapsible history
     const detailsEl = $('tutor-history-details');
     const historyList = $('tutor-history-list');
     if (historyMsgs.length) {
@@ -872,7 +942,32 @@
       historyList.innerHTML = '';
     }
 
-    // Student replies sent AFTER the latest tutor message (waiting for Socrates)
+    // Desktop left-column Previous Turns panel (newest first)
+    const desktopCount = $('tutor-desktop-history-count');
+    const desktopList = $('tutor-desktop-history-list');
+    desktopCount.textContent = String(historyMsgs.length);
+    if (historyMsgs.length) {
+      desktopList.innerHTML = historyMsgs.slice().reverse().map((m) => {
+        const isTutor = m.role === 'tutor';
+        const snippet = String(m.text || '').replace(/```[\s\S]*?```/g, '[code]').replace(/\s+/g, ' ').trim();
+        const body = isTutor ? renderMarkdown(m.text) : `<p>${escapeHtml(m.text).replace(/\n/g, '<br>')}</p>`;
+        return `
+          <details class="prev-turn-card">
+            <summary>
+              <div class="prev-turn-head">
+                <span class="prev-turn-role ${isTutor ? '' : 'student'}">${isTutor ? 'Socrates' : 'You'}</span>
+                <span class="muted small">${escapeHtml(formatTime(m.at))}</span>
+              </div>
+              <div class="prev-turn-snippet">${escapeHtml(snippet)}</div>
+            </summary>
+            <div class="prev-turn-full tutor-markdown">${body}</div>
+          </details>`;
+      }).join('');
+    } else {
+      desktopList.innerHTML = '<div class="muted small">Earlier turns will appear here as the dialogue progresses.</div>';
+    }
+
+    // Pending student reply while Socrates thinks
     const trailingStudent = lastTutorIdx >= 0 ? chatMsgs.slice(lastTutorIdx + 1).filter((m) => m.role === 'student') : [];
     const pendingWrap = $('tutor-pending-reply');
     if (trailingStudent.length && !readOnly) {
@@ -895,55 +990,95 @@
     }
   }
 
+  function findActiveFocusSkill(skills) {
+    if (!skills || !skills.length) return null;
+    // Prefer an in-progress skill (level 1..target-1), else first skill below target
+    const inProgress = skills.find((s) => s.level > 0 && s.level < tutor.target);
+    if (inProgress) return inProgress;
+    return skills.find((s) => s.level < tutor.target) || null;
+  }
+
   function renderSkillMap() {
     const list = $('skill-map-list');
     const emptyEl = $('skill-map-empty');
     const overallEl = $('skill-map-overall');
-    const overallBarEl = $('skill-map-overall-bar');
+    const ringFg = $('skill-ring-fg');
+    const mobileRing = $('tutor-mobile-ring');
+    const mobilePct = $('tutor-mobile-pct');
+    const focusBadge = $('tutor-focus-badge');
     const asciiWrap = $('skill-map-ascii-wrap');
     const asciiPre = $('skill-map-ascii');
+    const footerEl = $('skill-map-footer');
 
     if (!tutor.skills.length) {
       emptyEl.classList.remove('hidden');
       list.innerHTML = '';
       overallEl.textContent = '--';
-      overallBarEl.textContent = '';
+      mobilePct.textContent = '--';
+      bridge().setSvgRing(ringFg, 0, 314.16);
+      bridge().setSvgRing(mobileRing, 0, 94.25);
+      focusBadge.classList.add('hidden');
       asciiWrap.classList.add('hidden');
       return;
     }
 
     emptyEl.classList.add('hidden');
-    const sum = tutor.skills.reduce((acc, s) => acc + (Number(s.level) || 0), 0);
-    const pct = Math.round((sum / (tutor.skills.length * 5)) * 100);
+    const pct = computeOverallPct(tutor.skills);
     overallEl.textContent = `${pct}%`;
-    overallBarEl.textContent = `[${blockBar(pct, 100, 14)}]`;
+    mobilePct.textContent = `${pct}%`;
+    bridge().setSvgRing(ringFg, pct, 314.16);
+    bridge().setSvgRing(mobileRing, pct, 94.25);
 
+    const focusSkill = findActiveFocusSkill(tutor.skills);
+    if (focusSkill) {
+      focusBadge.textContent = `Active Focus: ${focusSkill.name}`;
+      focusBadge.classList.remove('hidden');
+    } else {
+      focusBadge.classList.add('hidden');
+    }
+
+    const metCount = tutor.skills.filter((s) => (Number(s.level) || 0) >= tutor.target).length;
+    if (footerEl) {
+      footerEl.textContent = `${metCount} of ${tutor.skills.length} skills at target · 0 unaware · 4 independent · 5 mastery`;
+    }
+
+    const miniCircumference = 87.96; // 2 * PI * 14
     list.innerHTML = tutor.skills.map((s) => {
       const lvl = Math.max(0, Math.min(5, Number(s.level) || 0));
       const metTarget = lvl >= tutor.target;
+      const isFocus = focusSkill && focusSkill.name === s.name;
       const delta = s.before != null && s.before !== lvl ? lvl - s.before : 0;
-      const deltaHtml = delta > 0
-        ? `<span class="skill-delta up">+${delta}</span>`
-        : (delta < 0 ? `<span class="skill-delta down">${delta}</span>` : '');
-      const targetTag = metTarget ? '<span class="skill-target-tag">target met</span>' : '';
+      const deltaStr = delta > 0 ? ` (+${delta})` : (delta < 0 ? ` (${delta})` : '');
       const label = LEVEL_LABELS[lvl] || '';
-      const noteHtml = s.note ? `<div class="skill-note muted small">${escapeHtml(s.note)}</div>` : '';
+      const cardCls = metTarget ? 'met' : (isFocus ? 'focus' : (lvl <= 1 ? 'low' : ''));
+      const pillCls = metTarget ? 'met' : (isFocus ? 'focus' : '');
+      const subText = metTarget
+        ? `Level ${lvl}/5 (Target Met)`
+        : (isFocus ? `Level ${lvl}/5 (Current Focus)` : `Level ${lvl}/5`);
+      const dashOffset = (miniCircumference * (1 - lvl / 5)).toFixed(2);
+      const noteHtml = s.note ? `<div class="skill-note">${escapeHtml(s.note)}</div>` : '';
+
       return `
-        <li class="skill-row ${metTarget ? 'met' : ''}">
-          <div class="skill-row-top">
-            <span class="skill-name">${escapeHtml(s.name)}</span>
-            <span class="skill-badges">${deltaHtml}${targetTag}</span>
+        <li class="skill-card ${cardCls}">
+          <svg viewBox="0 0 36 36" class="ring-svg skill-mini-ring" aria-hidden="true">
+            <circle class="ring-track" cx="18" cy="18" r="14"></circle>
+            <circle class="ring-fill" cx="18" cy="18" r="14" stroke-dasharray="${miniCircumference}" stroke-dashoffset="${dashOffset}"></circle>
+          </svg>
+          <div class="skill-card-body">
+            <div class="skill-card-top">
+              <span class="skill-name">${escapeHtml(s.name)}</span>
+            </div>
+            ${renderStarsHtml(lvl)}
+            <div class="skill-card-bottom">
+              <span class="skill-level-meta">${escapeHtml(subText)}</span>
+              <span class="skill-pill ${pillCls}">${escapeHtml(`${label}${deltaStr}`)}</span>
+            </div>
+            ${noteHtml}
           </div>
-          <div class="skill-bar-line">
-            <code class="skill-blocks" aria-hidden="true">[${blockBar(lvl, 5, 10)}]</code>
-            <span class="skill-score">${lvl}/5</span>
-            <span class="skill-level-label muted">${escapeHtml(label)}</span>
-          </div>
-          ${noteHtml}
         </li>`;
     }).join('');
 
-    // Authentic monospace ASCII view matching socratic-tutor/SKILL.md
+    // Preserved monospace ASCII view
     const namePad = Math.min(28, Math.max(12, ...tutor.skills.map((s) => s.name.length)) + 2);
     const headerLine = `Topic: ${tutor.deck}   overall: ${blockBar(pct, 100, 10)} ${pct}%`;
     const divider = '-'.repeat(Math.max(54, headerLine.length));
@@ -966,7 +1101,6 @@
     const errEl = $('tutor-send-error');
     errEl.classList.add('hidden');
 
-    // Reuse clientId if retrying the exact same draft after a network error
     let clientId;
     if (fromDraft && tutor.pendingClientId && tutor.pendingDraftText === text) {
       clientId = tutor.pendingClientId;
@@ -1013,7 +1147,7 @@
       errEl.classList.remove('hidden');
     } finally {
       tutor.sending = false;
-      $('tutor-send-btn').textContent = 'Send answer';
+      $('tutor-send-btn').textContent = 'Submit Answer [Ctrl+Enter] →';
       if (tutor.sessionState === 'live') {
         renderChatView(false);
         if (fromDraft) $('tutor-answer-input').focus();
@@ -1021,13 +1155,78 @@
     }
   }
 
-  // --- Completion & Explicit Anki Confirmation --------------------------
+  // --- Completion & Review & Sync Screen (NO last unanswered question) --
+
+  function renderFinalSkillMapPanel() {
+    const pct = computeOverallPct(tutor.skills);
+    const overallEl = $('review-skill-overall');
+    const ringFg = $('review-skill-ring-fg');
+    const deltaEl = $('review-skill-delta');
+    const listEl = $('review-skill-list');
+
+    if (pct == null) {
+      overallEl.textContent = '--';
+      bridge().setSvgRing(ringFg, 0, 314.16);
+      deltaEl.classList.add('hidden');
+      listEl.innerHTML = '<li class="muted small">No skill map data recorded for this session.</li>';
+      return;
+    }
+
+    overallEl.textContent = `${pct}%`;
+    bridge().setSvgRing(ringFg, pct, 314.16);
+
+    const deltaPct = computeSessionDeltaPct(tutor.skills);
+    if (deltaPct != null && deltaPct !== 0) {
+      deltaEl.textContent = `${deltaPct > 0 ? '+' : ''}${deltaPct}% this session`;
+      deltaEl.classList.remove('hidden');
+    } else {
+      deltaEl.classList.add('hidden');
+    }
+
+    listEl.innerHTML = tutor.skills.map((s) => {
+      const lvl = Math.max(0, Math.min(5, Number(s.level) || 0));
+      const metTarget = lvl >= tutor.target;
+      const delta = s.before != null && s.before !== lvl ? lvl - s.before : 0;
+      const deltaStr = delta > 0 ? ` (+${delta})` : (delta < 0 ? ` (${delta})` : '');
+      const label = LEVEL_LABELS[lvl] || '';
+
+      let statusLabel;
+      let pillCls = '';
+      if (metTarget) {
+        statusLabel = `Target Met${deltaStr}`;
+        pillCls = 'met';
+      } else if (delta !== 0) {
+        statusLabel = `In Progress${deltaStr}`;
+        pillCls = 'focus';
+      } else {
+        statusLabel = 'Untouched';
+      }
+
+      const noteHtml = s.note ? `<div class="skill-note">&bull; ${escapeHtml(s.note)}</div>` : '';
+
+      return `
+        <li class="review-skill-item">
+          <div class="review-skill-head">
+            <span class="skill-name">${escapeHtml(s.name)}</span>
+            <span class="skill-pill ${pillCls}">${escapeHtml(statusLabel)}</span>
+          </div>
+          <div class="review-skill-stars-row">
+            ${renderStarsHtml(lvl)}
+            <span class="skill-level-meta">${lvl}/5 ${escapeHtml(label)}</span>
+          </div>
+          ${noteHtml}
+        </li>`;
+    }).join('');
+  }
 
   function renderCompletionPanel() {
     const result = tutor.result;
+    renderFinalSkillMapPanel();
+
     if (!result) {
-      $('tutor-outcome-badge').textContent = 'Completed';
-      $('tutor-outcome-badge').className = 'tutor-outcome-badge';
+      $('tutor-outcome-badge').textContent = 'SESSION COMPLETE';
+      $('tutor-result-meta').textContent = `${tutor.deck} · ${harnessDisplayName(tutor.harness)} Tutor`;
+      $('tutor-result-metrics').innerHTML = '';
       $('tutor-result-summary-text').textContent = 'Session finished, but no structured result payload was found.';
       $('tutor-ratings-list').innerHTML = '';
       $('tutor-newcards-list').innerHTML = '';
@@ -1036,7 +1235,6 @@
       return;
     }
 
-    // Avoid rebuilding editable form controls on repeat renders for the same task
     if (tutor.resultRenderedForTask === tutor.taskId) {
       renderAppliedBannerState();
       return;
@@ -1044,25 +1242,37 @@
     tutor.resultRenderedForTask = tutor.taskId;
 
     const isReached = result.outcome === 'target_reached';
-    const badge = $('tutor-outcome-badge');
-    badge.textContent = isReached ? 'Target reached' : 'Ended early';
-    badge.className = `tutor-outcome-badge ${isReached ? 'ok' : 'warn'}`;
+    const banner = document.querySelector('.completion-banner');
+    if (banner) banner.classList.toggle('ended-early', !isReached);
 
-    $('tutor-result-meta').textContent = `${tutor.deck} · Target ${tutor.target}/5`;
-    $('tutor-result-summary-text').textContent = result.summary || '';
+    const pct = computeOverallPct(tutor.skills);
+    const pctText = pct != null ? ` (${pct}% overall mastery)` : '';
+    const harnessName = harnessDisplayName(tutor.harness);
 
-    // Show Socrates' final goodbye message if there was one after result
-    const tutorMsgs = tutor.messages.filter((m) => m.role === 'tutor' && m.kind === 'message');
-    const goodbyeEl = $('tutor-goodbye-note');
-    if (tutorMsgs.length) {
-      goodbyeEl.innerHTML = `<div class="tutor-goodbye-label">Socrates</div><div class="tutor-markdown">${renderMarkdown(tutorMsgs[tutorMsgs.length - 1].text)}</div>`;
-      goodbyeEl.classList.remove('hidden');
-    } else {
-      goodbyeEl.classList.add('hidden');
-    }
+    $('tutor-outcome-badge').textContent = isReached
+      ? '🎉 SESSION COMPLETE: TARGET MET!'
+      : 'SESSION COMPLETE: WRAPPED UP';
+    $('tutor-result-meta').textContent =
+      `${tutor.deck} · ${harnessName} Tutor · Target Level ${tutor.target}${isReached ? ' Achieved' : ''}${pctText}`;
 
-    // Render suggested card ratings
     const cards = Array.isArray(result.cards) ? result.cards : [];
+    const newCards = Array.isArray(result.newCards) ? result.newCards : [];
+    const elapsedMin = Math.max(1, Math.round((Date.now() - (tutor.startedWatchingAt || Date.now())) / 60000));
+    const turns = getTutorTurnCount();
+
+    $('tutor-result-metrics').innerHTML = `
+      <span>⏱ ${elapsedMin} min elapsed</span>
+      <span>&middot;</span>
+      <span>${turns} conversation turn${turns === 1 ? '' : 's'}</span>
+      <span>&middot;</span>
+      <span>${cards.length} card${cards.length === 1 ? '' : 's'} reviewed</span>
+      <span>&middot;</span>
+      <span>${newCards.length} new card${newCards.length === 1 ? '' : 's'} drafted</span>`;
+
+    // Show ONLY structured session summary (never show last unanswered Socrates question)
+    $('tutor-result-summary-text').textContent = result.summary || 'Session completed.';
+
+    // Suggested Anki card ratings
     $('tutor-ratings-count').textContent = String(cards.length);
     $('tutor-ratings-empty').classList.toggle('hidden', cards.length > 0);
     const ratingsList = $('tutor-ratings-list');
@@ -1084,9 +1294,8 @@
         </label>
         <div class="review-body">
           <div class="review-front">${escapeHtml(info.front || `Card #${c.cardId}`)}</div>
-          ${info.back ? `<div class="review-back muted small">${escapeHtml(info.back)}</div>` : ''}
-          ${c.reason ? `<div class="review-reason small"><strong>Socrates:</strong> ${escapeHtml(c.reason)}</div>` : ''}
-          <div class="review-meta muted small">card #${escapeHtml(String(c.cardId))}</div>
+          ${c.reason ? `<div class="review-reason">Socrates: ${escapeHtml(c.reason)}</div>` : ''}
+          ${info.back ? `<details class="review-back-details"><summary>Preview answer</summary><div class="review-back tutor-markdown">${renderMarkdown(info.back)}</div></details>` : ''}
         </div>
         <div class="review-control">
           <select class="rating-ease-select" aria-label="Anki rating for card ${escapeHtml(String(c.cardId))}">
@@ -1096,8 +1305,7 @@
       ratingsList.appendChild(li);
     }
 
-    // Render suggested new cards
-    const newCards = Array.isArray(result.newCards) ? result.newCards : [];
+    // Proposed new cards
     $('tutor-newcards-count').textContent = String(newCards.length);
     $('tutor-newcards-empty').classList.toggle('hidden', newCards.length > 0);
     $('tutor-newcards-deck-wrap').classList.toggle('hidden', newCards.length === 0);
@@ -1123,22 +1331,24 @@
       const li = document.createElement('li');
       li.className = 'tutor-review-item new-card-item';
       li.dataset.newCardIndex = String(idx);
-      const tagsStr = Array.isArray(nc.tags) ? nc.tags.join(' ') : '';
+      const tagsStr = Array.isArray(nc.tags) ? nc.tags.join(', ') : '';
       li.innerHTML = `
         <label class="review-check">
           <input type="checkbox" class="newcard-include" checked aria-label="Include new card ${idx + 1}">
         </label>
         <div class="review-body">
-          <label class="field-label muted small">Front
-            <textarea class="newcard-front" rows="2">${escapeHtml(nc.front || '')}</textarea>
+          ${nc.reason ? `<div class="insight-callout">💡 Key Insight: ${escapeHtml(nc.reason)}</div>` : ''}
+          <div class="newcard-two-col">
+            <label class="field-label">Front
+              <textarea class="newcard-front" rows="3">${escapeHtml(nc.front || '')}</textarea>
+            </label>
+            <label class="field-label">Back
+              <textarea class="newcard-back" rows="3">${escapeHtml(nc.back || '')}</textarea>
+            </label>
+          </div>
+          <label class="field-label">Tags
+            <input type="text" class="newcard-tags" value="${escapeHtml(tagsStr)}" placeholder="e.g. sql-joins, sql-filter">
           </label>
-          <label class="field-label muted small">Back
-            <textarea class="newcard-back" rows="2">${escapeHtml(nc.back || '')}</textarea>
-          </label>
-          <label class="field-label muted small">Tags (space-separated)
-            <input type="text" class="newcard-tags" value="${escapeHtml(tagsStr)}" placeholder="e.g. ufw firewall">
-          </label>
-          ${nc.reason ? `<div class="review-reason small"><strong>Gap:</strong> ${escapeHtml(nc.reason)}</div>` : ''}
         </div>`;
       newCardsList.appendChild(li);
     });
@@ -1177,12 +1387,12 @@
     const { ratings, newCards } = gatherSelectedUpdates();
     const parts = [];
     if (ratings.length) parts.push(`${ratings.length} rating${ratings.length === 1 ? '' : 's'}`);
-    if (newCards.length) parts.push(`${newCards.length} new card${newCards.length === 1 ? '' : 's'}`);
+    if (newCards.length) parts.push(`${newCards.length} card${newCards.length === 1 ? '' : 's'}`);
     if (parts.length) {
-      btn.textContent = `Confirm & apply to Anki (${parts.join(', ')})`;
+      btn.textContent = `Confirm & Apply to Anki (${parts.join(', ')})`;
       btn.disabled = false;
     } else {
-      btn.textContent = 'Confirm & apply to Anki (nothing selected)';
+      btn.textContent = 'Confirm & Apply to Anki (nothing selected)';
       btn.disabled = true;
     }
   }
@@ -1195,7 +1405,7 @@
     const postActions = $('tutor-post-apply-actions');
 
     if (!applied) {
-      notice.classList.remove('hidden');
+      notice.textContent = 'Nothing written to Anki yet. Confirm changes below.';
       statusBanner.classList.add('hidden');
       confirmActions.classList.remove('hidden');
       postActions.classList.add('hidden');
@@ -1204,12 +1414,10 @@
       return;
     }
 
-    notice.classList.add('hidden');
     confirmActions.classList.add('hidden');
     postActions.classList.remove('hidden');
     statusBanner.classList.remove('hidden');
 
-    // Lock form inputs & toggle buttons after apply/skip
     for (const el of document.querySelectorAll('#tutor-result-panel input, #tutor-result-panel select, #tutor-result-panel textarea')) {
       el.disabled = true;
     }
@@ -1217,6 +1425,7 @@
     if ($('tutor-clear-all-ratings')) $('tutor-clear-all-ratings').disabled = true;
 
     if (applied.skipped) {
+      notice.textContent = 'Skipped Anki updates.';
       statusBanner.className = 'tutor-banner info';
       statusBanner.textContent = 'Skipped Anki updates. Nothing was written to Anki.';
     } else {
@@ -1236,6 +1445,7 @@
         ];
         msg += ` ${failCount} item(s) failed: ${reasons.join('; ')}`;
       }
+      notice.textContent = 'Anki sync complete.';
       statusBanner.textContent = msg;
     }
   }
@@ -1330,6 +1540,7 @@
       tag: saved.tag,
       target: saved.target,
       harness: saved.harness,
+      startedAt: saved.startedAt,
       initialState: 'starting',
     });
   });
@@ -1337,20 +1548,35 @@
   $('tutor-dismiss-rejoin-btn').addEventListener('click', () => {
     clearActiveStorage();
     refreshRejoinBanner();
+    bridge().refreshDashboard();
   });
 
-  $('tutor-leave-btn').addEventListener('click', () => {
+  function leaveToSetup() {
     stopPolling();
     stopTicker();
     refreshRejoinBanner();
     bridge().showScreen('setup');
+  }
+
+  $('tutor-leave-btn').addEventListener('click', leaveToSetup);
+  $('tutor-error-setup-btn').addEventListener('click', leaveToSetup);
+  $('step-pill-setup').addEventListener('click', leaveToSetup);
+
+  $('tutor-mobile-skill-btn').addEventListener('click', () => {
+    const sidebar = $('tutor-skill-sidebar');
+    if (sidebar) sidebar.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  $('tutor-error-setup-btn').addEventListener('click', () => {
-    stopPolling();
-    stopTicker();
-    refreshRejoinBanner();
-    bridge().showScreen('setup');
+  $('tutor-insert-code-btn').addEventListener('click', () => {
+    const ta = $('tutor-answer-input');
+    const start = ta.selectionStart || ta.value.length;
+    const end = ta.selectionEnd || ta.value.length;
+    const selected = ta.value.slice(start, end);
+    const snippet = `\n\`\`\`\n${selected}\n\`\`\`\n`;
+    ta.value = ta.value.slice(0, start) + snippet + ta.value.slice(end);
+    const caret = start + 5 + selected.length;
+    ta.focus();
+    ta.setSelectionRange(caret, caret);
   });
 
   $('tutor-stalled-retry-btn').addEventListener('click', () => {
@@ -1405,12 +1631,7 @@
   $('tutor-confirm-apply-btn').addEventListener('click', confirmAndApplyToAnki);
   $('tutor-skip-apply-btn').addEventListener('click', skipAnkiUpdates);
 
-  $('tutor-new-session-btn').addEventListener('click', () => {
-    stopPolling();
-    stopTicker();
-    refreshRejoinBanner();
-    bridge().showScreen('setup');
-  });
+  $('tutor-new-session-btn').addEventListener('click', leaveToSetup);
 
   $('tutor-view-history-btn').addEventListener('click', () => {
     stopPolling();
@@ -1420,7 +1641,19 @@
 
   // React to app.js lifecycle events
   document.addEventListener('decksloaded', (e) => {
-    syncTutorDecks(e.detail && e.detail.decks ? e.detail.decks : []);
+    const decks = e.detail && e.detail.decks ? e.detail.decks : [];
+    const selected = e.detail && e.detail.selectedDeck ? e.detail.selectedDeck : bridge().getSelectedDeck();
+    syncTutorDecks(decks, selected);
+  });
+
+  document.addEventListener('deckselected', (e) => {
+    const deck = e.detail && e.detail.deck;
+    if (!deck) return;
+    const sel = $('tutor-deck-select');
+    if (sel && Array.from(sel.options).some((o) => o.value === deck)) {
+      sel.value = deck;
+      loadTutorTagsAndPreview();
+    }
   });
 
   document.addEventListener('screenchange', (e) => {
@@ -1437,9 +1670,14 @@
   document.addEventListener('sessiontypechange', (e) => {
     if (e.detail && e.detail.sessionType === 'tutor') {
       refreshRejoinBanner();
-      if ($('tutor-deck-select').options.length <= 1) {
+      const selected = bridge().getSelectedDeck();
+      const sel = $('tutor-deck-select');
+      if (sel.options.length <= 1) {
         const decks = bridge().getDecks();
-        if (decks.length) syncTutorDecks(decks);
+        if (decks.length) syncTutorDecks(decks, selected);
+      } else if (selected && sel.value !== selected && Array.from(sel.options).some((o) => o.value === selected)) {
+        sel.value = selected;
+        loadTutorTagsAndPreview();
       }
     }
   });
@@ -1449,6 +1687,6 @@
     await loadTutorConfig();
     refreshRejoinBanner();
     const decks = bridge().getDecks();
-    if (decks.length) syncTutorDecks(decks);
+    if (decks.length) syncTutorDecks(decks, bridge().getSelectedDeck());
   })();
 })();
