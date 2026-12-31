@@ -181,7 +181,7 @@ describe('quiz routes, without an LLM', () => {
     assert.ok(reloaded.questions.every((q) => q.state === 'answered'));
     const result = (await app.post(`/api/quizzes/${quiz.id}/finish`)).body;
     assert.equal(result.answered, 12);
-    assert.equal(result.suggestedRatings.length, 12);
+    assert.equal(result.review.ratings.length, 12);
     assert.equal(result.correct, reloaded.questions.filter((q) => q.correct).length);
     assert.equal((await app.post(`/api/quizzes/${quiz.id}/finish`)).body.finishedAt, result.finishedAt);
     assert.deepEqual(fake.writes(), []);

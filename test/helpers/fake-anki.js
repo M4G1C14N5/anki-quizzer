@@ -1,7 +1,7 @@
 // A small in-memory AnkiConnect. Records every call so tests can check what was (not) written.
 const http = require('node:http');
 
-const WRITE_ACTIONS = new Set(['setDueDate', 'setEaseFactors', 'answerCards', 'addNote', 'updateNoteFields', 'addTags', 'removeTags', 'deleteNotes']);
+const { READ_ACTIONS } = require('../../lib/anki');
 
 // [deck, tags, front, back]
 const SAMPLE = [
@@ -78,7 +78,7 @@ async function startFakeAnki(cards = sampleCards()) {
   });
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   fake.url = `http://127.0.0.1:${server.address().port}`;
-  fake.writes = () => fake.calls.filter((c) => WRITE_ACTIONS.has(c.action));
+  fake.writes = () => fake.calls.filter((c) => !READ_ACTIONS.has(c.action));
   fake.close = () => new Promise((r) => { server.closeAllConnections(); server.close(r); });
   return fake;
 }

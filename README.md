@@ -108,10 +108,11 @@ Quick reference:
 | POST   | `/api/quizzes`                | New mixed quiz: `{deck?, tag?, count, types?, connected?}`  |
 | GET    | `/api/quizzes/:id`            | The quiz and the answers given so far                      |
 | POST   | `/api/quizzes/:id/questions/:position/answer` | `{choice}`, or for short answers `{text}` then `{correct}` |
-| POST   | `/api/quizzes/:id/finish`     | Score, weakest topics, suggested Anki ratings (not written) |
+| POST   | `/api/quizzes/:id/finish`     | Score, weakest topics, the ratings to confirm (not written) |
 | GET    | `/api/questions/stats`        | What is in the question bank                               |
 | POST   | `/api/questions/enrich`       | Optional: `{limit}` LLM questions that connect two decks   |
-| POST   | `/api/finish`          | Submit answers, reschedule in Anki         |
+| POST   | `/api/finish`          | Save a finished quiz; returns the ratings to confirm |
+| POST   | `/api/reviews/:id/confirm` | The Confirm button: writes the ratings to Anki |
 | POST   | `/api/session-quiz`    | Generate MC quiz from session summary + memory — see [session-mode.md](references/session-mode.md) |
 | GET    | `/api/last-results`    | Last quiz summary                          |
 | GET    | `/api/history`         | Full quiz history (JSONL)                  |
@@ -136,7 +137,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for how questions are made and chosen.
 { "deck": "Docker", "count": 10, "results": [{ "id": "1494...", "correct": true }] }
 
 // Response
-{ "saved": true, "scheduled": 10, "summary": { ... } }
+{ "saved": true, "review": { "id": 7, "ratings": [{ "cardId": 1494, "rating": "good" }] }, "summary": { ... } }
 ```
 
 ---
