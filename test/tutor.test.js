@@ -386,3 +386,14 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     assert.equal(writeActions.length, 0);
   });
 });
+
+describe('getTutorConfig', () => {
+  it('uses only MC_TUTOR_SECRET, never INTERNAL_API_SECRET', () => {
+    const only = tutorLib.getTutorConfig({ MC_API_URL: 'http://mc:3000', INTERNAL_API_SECRET: 'x' });
+    assert.equal(only.secret, '');
+    assert.equal(only.configured, false);
+    const ok = tutorLib.getTutorConfig({ MC_API_URL: 'http://mc:3000', MC_TUTOR_SECRET: 't', INTERNAL_API_SECRET: 'x' });
+    assert.equal(ok.secret, 't');
+    assert.equal(ok.configured, true);
+  });
+});

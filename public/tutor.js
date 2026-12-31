@@ -585,7 +585,7 @@
       } else if (m.kind === 'result' && m.data) {
         tutor.result = m.data;
         if (Array.isArray(m.data.skills)) {
-          updateSkills(m.data.skills);
+          updateSkills(m.data.skills, { merge: true });
         }
       }
     }
@@ -599,7 +599,7 @@
     if (data.result) {
       tutor.result = data.result;
       if (Array.isArray(data.result.skills)) {
-        updateSkills(data.result.skills);
+        updateSkills(data.result.skills, { merge: true });
       }
     }
 
@@ -630,9 +630,11 @@
     renderStateView();
   }
 
-  function updateSkills(incomingSkills) {
+  // A map message carries the whole map, so it replaces it. A result lists only the skills
+  // the session changed, so merge: keep the other skills where they were.
+  function updateSkills(incomingSkills, { merge = false } = {}) {
     const prevByName = new Map(tutor.skills.map((s) => [s.name, s.level]));
-    tutor.skills = incomingSkills.map((s) => {
+    const updated = incomingSkills.map((s) => {
       const prevLevel = s.before != null ? s.before : (prevByName.has(s.name) ? prevByName.get(s.name) : null);
       return {
         name: s.name,
@@ -641,6 +643,14 @@
         note: s.note || null,
       };
     });
+    if (!merge) {
+      tutor.skills = updated;
+      return;
+    }
+    const byName = new Map(updated.map((s) => [s.name, s]));
+    const kept = tutor.skills.map((s) => byName.get(s.name) || s);
+    const known = new Set(tutor.skills.map((s) => s.name));
+    tutor.skills = kept.concat(updated.filter((s) => !known.has(s.name)));
   }
 
   // --- Ticker for elapsed time & stalled detection ----------------------
