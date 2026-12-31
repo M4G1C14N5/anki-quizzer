@@ -12,6 +12,7 @@ Deploy anywhere with Docker.
 
 - **Cards** — browse a deck or topic, see which cards in other decks each one is linked to, and study from memory: show the back, then rate again / hard / good / easy. Due cards come first
 - **Quiz** — multiple choice, true or false, and short answers you check yourself, made from your cards and stored for reuse. A quiz can cover a deck, a topic, or everything, and mixes in linked cards from other decks
+- **Questions by Socrates** — ask for new or harder questions about a deck or topic, or have your own notes turned into a quiz. They are marked, show what they were made from, and can be removed. Needs Mission Control; everything else works without AI
 - **Tutor** — live Socratic tutoring through Mission Control's `socrates` agent, with a skill map
 - **Real Anki reviews** — after you confirm, each rating is saved like an answer in Anki itself, and Anki picks the next date
 - **Deck picker** — fetches live deck list from Anki
@@ -103,6 +104,11 @@ Quick reference:
 | GET    | `/api/quizzes/:id`            | The quiz and the answers given so far                      |
 | POST   | `/api/quizzes/:id/questions/:position/answer` | `{choice}`, or for short answers `{text}` then `{correct}` |
 | POST   | `/api/quizzes/:id/finish`     | Score, weakest topics, the ratings to confirm (not written) |
+| POST   | `/api/questions/jobs`         | Ask Socrates for questions: `{deck?, tag?, count}` or `{notes, goal?, count}` |
+| GET    | `/api/questions/jobs/latest`  | How the last job went; stores its questions when they are done |
+| GET    | `/api/questions?card=` or `?note=` | Questions by Socrates about a card or from notes |
+| POST   | `/api/questions/:id/remove`   | Remove a question by Socrates, `{undo: true}` puts it back |
+| GET    | `/api/notes`                  | Saved notes; `DELETE /api/notes/:id` removes one with its questions |
 | GET    | `/api/questions/stats`        | What is in the question bank                               |
 | POST   | `/api/finish`          | Save a finished quiz; returns the ratings to confirm |
 | POST   | `/api/reviews/:id/confirm` | The Confirm button: writes the ratings to Anki |
@@ -160,6 +166,7 @@ anki-quizzer/
 │   ├── questions/         # Card kinds, generator, bank, command check
 │   ├── text.js            # Card HTML to text
 ├── routes/quizzes.js      # Quiz and question bank routes
+├── routes/socrates.js     # Questions by Socrates, and notes
 ├── docs/                  # Design and decisions
 ├── public/
 │   ├── index.html         # One page: pick a subject, study it, see its cards
@@ -167,6 +174,7 @@ anki-quizzer/
 │   ├── app.js             # Subjects, cards from memory, results, history
 │   ├── cards.js           # Browsing cards and their links
 │   ├── quiz.js, tutor.js  # The quiz and the Socrates session
+│   ├── socrates.js        # Asking Socrates for questions, notes
 │   └── fonts/             # Bricolage Grotesque (OFL)
 ├── references/
 │   ├── env-setup.md       # ANKI_URL topologies

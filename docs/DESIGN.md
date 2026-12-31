@@ -12,7 +12,7 @@ Decisions: [ADR-0001 storage](adr/0001-sqlite-card-graph-and-question-bank.md),
 | **Tutor** | A live Socratic session on a deck or tag | Socrates, live |
 
 They are three ways to study one subject, not three sections: see "The screen". "Recall vs multiple choice" is no longer a mode: recall is Cards,
-multiple choice is one question type in Quiz. Notes-to-Quiz is gone: it only worked with MiniMax.
+multiple choice is one question type in Quiz. Notes are one more subject next to the decks.
 
 ## What was wrong
 
@@ -52,8 +52,8 @@ quizzes ──< quiz_questions >──┘          what was asked, and the answe
 - **card_tags**, **tag_stats**: which card has which tag; per tag the number of cards and decks and its
   weight, `ln(cards / cards with this tag)`.
 - **Links** are computed: two cards are linked with the sum of the weights of the tags they share.
-- **questions**: type, skill, prompt, code, options, answer, explanation, `source` (`card`, or `llm` for Socrates),
-  `status`. A unique `key` makes generation repeatable without duplicates.
+- **questions**: type, skill, prompt, code, options, answer, explanation, `source` (`card` or `socrates`),
+  `status`. It tests one card or comes from one entry in **notes**, never both. A unique `key` makes generation repeatable without duplicates.
 - **question_cards**: every card a question takes text from, with that card's `content_hash` at the time.
   If a card changes or is deleted, its questions are retired and new ones are made. Retired questions
   stay in the table so old quizzes can still be shown.
@@ -87,28 +87,30 @@ Made by code from the cards, so the answer is always card text.
 
 ## Questions from Socrates
 
-*Not built yet: waiting for Tom's answer on the approval rule.*
-
 Socrates is the only AI in this project. For material the generator can not cover well, Tom presses a button and
-Socrates writes questions through a Mission Control task, over the same API as tutoring:
+Socrates writes questions through a Mission Control task, over the same API as tutoring. Nothing else starts one.
 
-- **What it makes:** harder code-reading questions, command questions with a twist (which flag, what goes wrong), and
-  questions that connect cards from different decks through shared tags.
-- **What we send:** up to 10 cards with their ids and tags, the links between them, and the prompts we already have, so
-  it makes something new.
-- **What comes back:** questions with the ids of the cards they came from. The quizzer checks each one (one right answer,
-  distinct options, known card ids, no answer in the question) before it enters the bank. Tom can remove a bad one.
-- **Reuse:** cards that already have Socrates questions are skipped, until the card changes. So Socrates only runs for
-  new material.
-- **Limits proposed:** 2 tasks a day apart from the 5 tutoring sessions, 15 minutes each, never automatic.
+- **From cards:** up to 10 cards of the chosen subject with their tags, due ones first, up to 3 of them linked cards from
+  other decks, plus the prompts we already have so he writes something new. Cards that already have his questions are
+  skipped until the card changes.
+- **From notes:** pasted text and an optional goal. The notes are kept with their questions, and can be removed. A quiz
+  on notes has no ratings, because there are no Anki cards behind it.
+- **What comes back** is checked one by one (`lib/questions/socrates.js`): one right answer, distinct options, an
+  explanation, and either known card ids or a passage that is really in the notes. "Write this command" is only accepted
+  for basic commands. The rest is dropped. The check proves where a question comes from, not that it is true.
+- **Marked and removable:** a question says it is by Socrates; after answering it shows its source cards or passage and a
+  remove button. A removed question stays away, even if he writes it again.
+- **Limits**, enforced by Mission Control: 2 jobs a day, 15 minutes each, not while a tutoring session runs.
 
-The quizzer's only link to Mission Control is this HTTP API. It never reads or writes Mission Control's database.
+`question_jobs` holds each job. The page asks for the open job when it loads and every few seconds while one runs; that
+request fetches and stores the result, so closing the page loses nothing. The quizzer's only link to Mission Control is
+this HTTP API. It never reads or writes Mission Control's database.
 
 ## Choosing a quiz
 
 Input: deck, tag or everything; number of questions; question types. Cards that are due, were answered wrong,
 or were asked least go first. For a deck, up to 1 in 5 questions comes from linked cards in other decks, marked
-as such; this can be turned off. For each card the least-asked stored question is used. The type mix aims for
+as such; this can be turned off. For each card the least-asked stored question is used, one by Socrates first. The type mix aims for
 half multiple choice, a fifth true/false and the rest short answer. A small deck gives a shorter quiz.
 
 ## Writing to Anki
@@ -144,5 +146,5 @@ we send: the cards of a topic together with linked cards from other decks, and t
 
 1. This document, data layer, question bank, quiz API.
 2. Every Anki write behind a confirmation; MiniMax removed; ratings recorded as real reviews; new UI for Cards and
-   Quiz; questions from Socrates once the approval rule is settled.
+   Quiz on one page; questions from Socrates, from cards and from notes.
 3. Tutor context from the graph, history in SQLite, backup of `/data`, removal of old code.
