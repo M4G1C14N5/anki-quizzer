@@ -1,6 +1,6 @@
 # ADR-0002: Socrates is the project's AI, through Mission Control
 
-**Status:** Accepted (the approval rule for question tasks is still open)
+**Status:** Accepted
 **Date:** 2026-12-31
 **Deciders:** Tom
 
@@ -15,7 +15,10 @@ runs on Socrates, a Mission Control agent.
 - Questions made from the cards by code stay the base. They work without any AI.
 - **Socrates** makes new or harder questions, as Mission Control tasks over the same API as tutoring. The results are
   stored in the question bank with the ids of the cards they came from.
-- The MiniMax path is removed, and with it Notes-to-Quiz, which had no other way to work.
+- The MiniMax path is removed. Notes-to-Quiz stays, with Socrates writing the questions.
+- Question tasks have a standing approval of their own: only started by a button, 2 a day (cards and notes together),
+  15 minutes each, run by Claude in a locked-down session. Mission Control enforces this.
+- His questions are marked, show the cards or the passage they rest on, and can be removed.
 - The quizzer only talks to Mission Control's HTTP API. It never touches its databases.
 
 ## Options considered
@@ -31,5 +34,4 @@ runs on Socrates, a Mission Control agent.
 
 - One AI to look after, and its work shows up in Mission Control like any other task.
 - Making questions takes minutes and is limited per day. That is fine because they are stored: a quiz never waits for it.
-- Standing approval covers tutoring only. Question tasks need their own rule before they are built.
 - If Mission Control is down, there are no new Socrates questions and no tutoring. Cards and quizzes still work.

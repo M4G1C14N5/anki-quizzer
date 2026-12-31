@@ -15,6 +15,7 @@
 //   GET  /api/cards/:id           -> { card, links, otherDecks } (cards sharing tags; otherDecks only the real links outside its deck)
 //   GET  /api/topics?deck=        -> tags, the decks they connect and their weight
 //   POST /api/quizzes ...         -> mixed quizzes from the question bank, see routes/quizzes.js
+//   /api/questions/*, /api/notes  -> questions by Socrates, see routes/socrates.js
 //   POST /api/quiz {deck, tag?, count} -> cards to go through from memory
 //   POST /api/finish {deck, tag?, count, results:[{id, rating}], quiz?:[...]}
 //        -> saves to history, returns { saved, review } with the ratings to confirm. Never writes to Anki.
@@ -36,6 +37,7 @@ const { openDb } = require('./lib/db');
 const { refreshBank } = require('./lib/questions/bank');
 const { createReview, confirmReview, isEarly } = require('./lib/reviews');
 const { quizRoutes } = require('./routes/quizzes');
+const { socratesRoutes } = require('./routes/socrates');
 const { stripHtml } = require('./lib/text');
 
 const PORT = parseInt(process.env.PORT || '4318', 10);
@@ -631,6 +633,7 @@ app.post('/api/tutor/:taskId/skip', async (req, res, next) => {
 });
 
 app.use(quizRoutes({ db, cardSync, saveHistory }));
+app.use(socratesRoutes({ db, cardSync }));
 
 // Used by the current UI. Multiple choice comes from the question bank.
 // Cards to go through from memory. Quizzes with questions are in routes/quizzes.js.

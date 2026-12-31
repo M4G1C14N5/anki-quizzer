@@ -9,6 +9,8 @@ const state = {
   all: [],          // every card: {id, deck, front, back, tags, due}
   deck: 'All',
   topic: '',
+  note: null,       // the chosen notes: their id, or 'new'
+  notes: null,      // [{id, title, questions}], or null when Socrates is not set up
   everyTopic: false,
   cards: [],        // being studied
   idx: 0,
@@ -146,7 +148,8 @@ function topicsOf(cards) {
   return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
 }
 
-function selectScope({ deck = state.deck, topic = state.topic } = {}) {
+function selectScope({ deck = state.deck, topic = state.topic, note = null } = {}) {
+  state.note = note;
   state.deck = deck;
   // A topic that is not in this deck would leave nothing to study.
   state.topic = topic && state.all.some((c) => inDeck(c, deck) && c.tags.includes(topic)) ? topic : '';
@@ -156,11 +159,11 @@ function selectScope({ deck = state.deck, topic = state.topic } = {}) {
 
 function renderScope() {
   const focused = document.activeElement?.dataset?.pick;
-  const { deck, topic } = state;
-  const linked = new Set(topic ? state.all.filter((c) => c.tags.includes(topic)).map((c) => c.deck) : []);
+  const { deck, topic, note } = state;
+  const linked = new Set(topic && note === null ? state.all.filter((c) => c.tags.includes(topic)).map((c) => c.deck) : []);
   const subject = (name, text) => {
     const due = state.all.filter((c) => c.due && inDeck(c, name)).length;
-    const active = deck === name;
+    const active = note === null && deck === name;
     const b = linkButton(text, () => selectScope({ deck: name }), `subject${active ? ' active' : linked.has(name) ? ' linked' : ''}`);
     if (due && name !== 'All') b.append(h('span', { className: 'due' }, `${due} due`));
     b.setAttribute('aria-pressed', String(active));
@@ -168,17 +171,45 @@ function renderScope() {
     return b;
   };
   $('deck-list').replaceChildren(subject('All', 'Everything'), ...deckNames().map((d) => subject(d, deckLabel(d))));
+  if (state.notes) {
+    const b = linkButton('My notes', () => selectScope({ note: state.notes[0]?.id ?? 'new' }), `subject${note === null ? '' : ' active'}`);
+    b.setAttribute('aria-pressed', String(note !== null));
+    b.dataset.pick = 'notes';
+    $('deck-list').append(b);
+  }
+  for (const id of ['cards-browser', 'start-btn', 'start-tutor-btn']) $(id).classList.toggle('hidden', note !== null);
+  if (note === null) renderCardScope(linked);
+  else renderNoteScope();
+  if (focused) document.querySelector(`[data-pick="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  document.dispatchEvent(new CustomEvent('scopechange', { detail: { cards: note === null ? cardsInScope() : [], note: chosenNote() } }));
+}
 
+const chosenNote = () => state.notes?.find((n) => n.id === state.note) || null;
+
+function pickButton(text, active, key, onClick) {
+  const b = topicButton(text, onClick);
+  b.classList.toggle('active', active);
+  b.setAttribute('aria-pressed', String(active));
+  b.dataset.pick = key;
+  return b;
+}
+
+function renderNoteScope() {
+  $('topic-list').replaceChildren(...(state.notes.length ? [
+    ...state.notes.map((n) => pickButton(n.title, n.id === state.note, `note:${n.id}`, () => selectScope({ note: n.id }))),
+    pickButton('New notes', state.note === 'new', 'note:new', () => selectScope({ note: 'new' })),
+  ] : []));
+  const n = chosenNote();
+  $('scope-line').textContent = !n ? 'Socrates turns your notes into questions. They are kept, so you can quiz yourself on them again.'
+    : n.questions ? `${plural(n.questions, 'question')} from these notes.` : 'No questions from these notes yet.';
+}
+
+function renderCardScope(linked) {
+  const { deck, topic } = state;
   const topics = topicsOf(state.all.filter((c) => inDeck(c, deck)));
   const shown = state.everyTopic ? topics : topics.slice(0, TOPICS_SHOWN);
   if (topic && !shown.includes(topic)) shown.push(topic);
-  $('topic-list').replaceChildren(...shown.map((t) => {
-    const b = topicButton(t, () => selectScope({ topic: t === topic ? '' : t }));
-    b.classList.toggle('active', t === topic);
-    b.setAttribute('aria-pressed', String(t === topic));
-    b.dataset.pick = `topic:${t}`;
-    return b;
-  }));
+  $('topic-list').replaceChildren(...shown.map((t) => pickButton(t, t === topic, `topic:${t}`, () => selectScope({ topic: t === topic ? '' : t }))));
   if (topics.length > TOPICS_SHOWN) {
     $('topic-list').append(linkButton(state.everyTopic ? 'Fewer topics' : `All ${topics.length} topics`, () => { state.everyTopic = !state.everyTopic; renderScope(); }));
   }
@@ -188,8 +219,6 @@ function renderScope() {
   const elsewhere = deck === 'All' ? [] : [...linked].filter((d) => !inDeck({ deck: d }, deck));
   $('scope-line').textContent = `${plural(cards.length, 'card')}${topic ? ` about ${topic}` : ''}${deck === 'All' ? '' : ` in ${deckLabel(deck)}`}, `
     + `${due ? `${due} due` : 'none due'}.${elsewhere.length ? ` This topic is also in ${elsewhere.map(deckLabel).join(' and ')}.` : ''}`;
-  if (focused) document.querySelector(`[data-pick="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
-  document.dispatchEvent(new CustomEvent('scopechange', { detail: { cards } }));
 }
 
 function topicButton(tag, onClick) {
@@ -209,8 +238,9 @@ function updateOptions() {
     ? `${count()} at a time. Questions: ${types.join(', ')}.`
     : 'Pick at least one kind of question.';
   // A topic or "Everything" already spans decks.
-  $('quiz-connected-row').classList.toggle('hidden', state.deck === 'All' || Boolean(state.topic));
-  const any = cardsInScope().length > 0;
+  $('quiz-connected-row').classList.toggle('hidden', state.deck === 'All' || Boolean(state.topic) || state.note !== null);
+  const any = state.note === null ? cardsInScope().length > 0 : Boolean(chosenNote()?.questions);
+  $('ways').classList.toggle('hidden', state.note !== null && !any);
   $('quiz-start-btn').disabled = !any || !types.length;
   $('start-btn').disabled = !any;
 }
@@ -531,7 +561,12 @@ $('status').addEventListener('click', () => { refreshHealth(); loadCards(); });
 window.AnkiQuizzer = {
   $, h, api, post, escapeHtml, plural, deckLabel, linkButton, topicButton, meter, verdict,
   showScreen, showResults, showAnkiReview, showStartError, setOpenWork, selectScope, chosenTypes, count, loadCards,
-  getScope: () => ({ deck: state.deck, topic: state.topic }),
+  getScope: () => ({ deck: state.deck, topic: state.topic, note: state.note }),
+  setNotes(notes) {
+    state.notes = notes;
+    if (state.note !== null && !chosenNote()) state.note = notes ? 'new' : null;
+    renderScope();
+  },
   getDecks: deckNames,
 };
 

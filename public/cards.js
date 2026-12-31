@@ -19,6 +19,7 @@
 
   function cardRow(card) {
     const links = h('div', { className: 'links' });
+    const questions = h('div', {});
     const row = h('details', { className: 'row' },
       h('summary', {},
         h('span', { className: 'row-main' }, card.front || '(empty)'),
@@ -29,9 +30,10 @@
           selectScope({ deck: 'All', topic: t });
           $('subject-title').scrollIntoView({ block: 'start' });
         }))) : null,
-        links));
+        links, questions));
     row.addEventListener('toggle', async () => {
       if (!row.open || links.childElementCount) return;
+      window.Socrates.showQuestions(questions, { card: card.id }, 'Questions by Socrates about this card');
       try {
         const { otherDecks } = await api(`/api/cards/${card.id}`);
         links.replaceChildren(otherDecks.length

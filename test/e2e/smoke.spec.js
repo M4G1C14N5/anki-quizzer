@@ -218,3 +218,91 @@ test('everything but saving works from the last copy while Anki is down', async 
   await page.locator('#quiz-start-btn').click();
   await expect(page.locator('#mixed-count')).toHaveText('Question 1 of 7');
 });
+
+const byId = (id, extra) => ({ type: 'tf', prompt: 'UFW replaces iptables.', answer: 'false', explanation: 'It wraps iptables.', cardIds: [id], ...extra });
+
+test('Socrates writes questions about a subject: marked, with their source, removable', async ({ page }, info) => {
+  await page.goto(app.base);
+  await expect(page.locator('#scope-line')).toHaveText('25 cards, 25 due.');
+  await expect(page.locator('#ask-line')).toBeHidden(); // needs a subject
+  await deck(page, 'UFW').click();
+  await shot(page, info, 'study-ask-socrates');
+  await page.locator('#ask-btn').click();
+  await expect(page.locator('#open-work')).toContainText('Socrates is writing questions');
+  await expect(page.locator('#ask-line')).toBeHidden();
+  expect(mc.jobs.length).toBe(1);
+
+  const { id } = fake.cards.find((c) => c.front === 'What is UFW?');
+  mc.finish({ questions: [byId(id)] });
+  await page.reload();
+  await expect(page.locator('#open-work')).toContainText('Socrates wrote 1 question.');
+  await page.locator('#open-work').getByRole('button', { name: 'OK' }).click();
+  await expect(page.locator('#open-work')).toBeEmpty();
+
+  await deck(page, 'UFW').click();
+  await setOptions(page, { types: ['tf'] });
+  await page.locator('#quiz-connected').uncheck();
+  await page.locator('#quiz-start-btn').click();
+  await expect(page.locator('#mixed-type')).not.toBeEmpty();
+  while ((await page.locator('#mixed-by').textContent()) !== 'By Socrates') {
+    await page.locator('#mixed-answer .choice').first().click();
+    await page.locator('#mixed-next').click();
+  }
+  await page.locator('#mixed-answer .choice', { hasText: 'False' }).click();
+  await expect(page.locator('.origin')).toContainText('Written by Socrates from this card:');
+  await expect(page.locator('.origin')).toContainText('UFW: What is UFW?');
+  await shot(page, info, 'answered-by-socrates');
+  await page.getByRole('button', { name: 'Remove this question' }).click();
+  await expect(page.getByRole('button', { name: 'Removed. Undo' })).toBeVisible();
+  await page.locator('#mixed-end').click();
+
+  await page.locator('#restart-btn').click();
+  const card = page.locator('#cards-list .row', { hasText: 'What is UFW?' });
+  await card.locator('summary').click();
+  await expect(card.locator('.links li').first()).toBeVisible();
+  await expect(card.locator('.question')).toHaveCount(0);
+});
+
+test('my notes: Socrates makes the questions, and they become a quiz', async ({ page }, info) => {
+  await page.goto(app.base);
+  await deck(page, 'My notes').click();
+  await page.locator('#notes-text').fill('Joins\nA LEFT JOIN keeps every row of the left table, matched or not.');
+  await page.locator('#notes-goal').fill('Tell joins apart');
+  await shot(page, info, 'notes-new');
+  await page.locator('#notes-send').click();
+  await expect(page.locator('#open-work')).toContainText('from your notes "Joins"');
+  await expect(page.locator('#scope-line')).toHaveText('No questions from these notes yet.');
+
+  mc.finish({ questions: [byId(0, { cardIds: undefined, prompt: 'A LEFT JOIN drops rows of the left table.', source: 'keeps every row of the left table' })] });
+  await page.reload();
+  await page.locator('#open-work').getByRole('button', { name: 'Look at them' }).click();
+  await expect(page.locator('#scope-line')).toHaveText('1 question from these notes.');
+  await expect(page.locator('#note-questions-list .question')).toHaveCount(1);
+  await shot(page, info, 'notes-ready');
+  await page.locator('#quiz-start-btn').click();
+  await page.locator('#mixed-answer .choice', { hasText: 'False' }).click();
+  await expect(page.locator('.origin blockquote')).toHaveText('keeps every row of the left table');
+  await shot(page, info, 'answered-from-notes');
+  await page.locator('#mixed-next').click();
+  await expect(page.locator('#score-big')).toHaveText('100%');
+  await expect(page.locator('#anki-review')).toBeHidden(); // no cards, so nothing to save
+
+  await page.locator('#restart-btn').click();
+  await expect(page.locator('#recent-list')).toContainText('Quiz from notes: Joins');
+  await page.locator('#note-remove').click();
+  await page.locator('#note-remove').click();
+  await expect(page.locator('#notes-form')).toBeVisible();
+  expect(fake.writes()).toEqual([]);
+});
+
+test('without Mission Control the rest works, and Socrates is not offered', async ({ page }) => {
+  await app.stop();
+  app = await startApp({ ANKI_URL: fake.url });
+  await page.goto(app.base);
+  await deck(page, 'UFW').click();
+  await expect(page.locator('#start-tutor-btn')).toBeDisabled();
+  await expect(page.locator('#ask-line')).toBeHidden();
+  await expect(deck(page, 'My notes')).toHaveCount(0);
+  await page.locator('#quiz-start-btn').click();
+  await expect(page.locator('#mixed-count')).toContainText('Question 1 of');
+});

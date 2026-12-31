@@ -63,7 +63,8 @@
     $('mixed-progress').parentElement.setAttribute('aria-valuenow', Math.round((done / total) * 100));
 
     $('mixed-type').textContent = TYPE_NAMES[q.type];
-    $('mixed-deck').textContent = deckLabel(q.deck);
+    $('mixed-deck').textContent = whereOf(q);
+    $('mixed-by').textContent = q.bySocrates ? 'By Socrates' : '';
     $('mixed-via').textContent = q.via ? `From another deck, linked by ${q.via.slice(0, 2).join(' and ')}` : '';
     $('mixed-prompt').textContent = q.prompt;
     $('mixed-code').textContent = q.code || '';
@@ -124,7 +125,7 @@
     if (q.type === 'short') {
       const command = q.skill === 'write-command';
       out.push(h('div', {},
-        h('p', { className: 'muted' }, 'Your card says'),
+        h('p', { className: 'muted' }, q.bySocrates ? 'The answer' : 'Your card says'),
         h('p', { className: `answer${command ? ' mono' : ''}` }, q.answer)));
       const box = h('input', { type: 'checkbox', id: 'mixed-correct', checked: q.state === 'answered' ? q.correct : q.suggested === true, disabled: q.state === 'answered' });
       out.push(h('label', { className: 'self-check' }, box, h('span', {}, 'I got this right')));
@@ -137,7 +138,8 @@
       out.push(h('p', { className: `verdict${q.correct ? ' ok' : ''}` }, q.correct ? 'Right' : 'Not right'));
     }
     if (q.explanation) out.push(h('p', { className: 'pre-line' }, q.explanation));
-    if (q.related?.length) {
+    if (q.bySocrates) out.push(window.Socrates.origin(q));
+    else if (q.related?.length) {
       out.push(h('details', { className: 'more' },
         h('summary', {}, `Same topic in other decks (${q.related.length})`),
         h('ul', { className: 'links' }, ...q.related.map((r) => h('li', {}, h('strong', {}, `${deckLabel(r.deck)}: `), r.front)))));
@@ -204,19 +206,22 @@
       topics: result.topics.slice(0, 6).map((t) => h('li', {}, h('span', {}, t.tag),
         h('span', { className: 'muted' }, `${t.correct} of ${t.answered}`), ui.meter(Math.round((t.correct / t.answered) * 5), 5))),
       items: quiz.questions.filter((q) => q.state === 'answered').map((q) => ({
-        cardId: q.card.id, ...ui.verdict(q.correct), q: q.prompt, code: q.code, a: answerText(q), where: deckLabel(q.deck),
+        cardId: q.card?.id, ...ui.verdict(q.correct), q: q.prompt, code: q.code, a: answerText(q), where: whereOf(q) + (q.bySocrates ? ', by Socrates' : ''),
       })),
     });
     ui.showAnkiReview(result.review);
   }
 
+  const whereOf = (q) => (q.deck ? deckLabel(q.deck) : `Your notes: ${q.note}`);
   const answerText = (q) => (q.type === 'mc' ? q.options.find((o) => o.correct).text : q.type === 'tf' ? (q.answer === 'true' ? 'True' : 'False') : q.answer);
 
   // --- Wiring ------------------------------------------------------------
 
   $('quiz-start-btn').addEventListener('click', () => {
-    const { deck, topic } = ui.getScope();
-    start({ deck, tag: topic, types: ui.chosenTypes(), count: ui.count(), connected: $('quiz-connected').checked });
+    const { deck, topic, note } = ui.getScope();
+    const asked = { types: ui.chosenTypes(), count: ui.count() };
+    if (note !== null) return start({ ...asked, note });
+    return start({ ...asked, deck, tag: topic, connected: $('quiz-connected').checked });
   });
   $('mixed-next').addEventListener('click', next);
   $('mixed-end').addEventListener('click', finish);

@@ -44,12 +44,20 @@
 
     <div id="study" class="study">
       <p id="scope-line" class="scope-line" role="status"></p>
-      <div class="ways">
+      <form id="notes-form" class="answer-form hidden">
+        <label for="notes-text" class="sr-only">Your notes</label>
+        <textarea id="notes-text" rows="9" maxlength="20000" placeholder="Paste or write your notes here"></textarea>
+        <label for="notes-goal" class="sr-only">What you want to learn from them</label>
+        <input type="text" id="notes-goal" maxlength="500" placeholder="What do you want to learn from them? (optional)">
+        <button type="submit" id="notes-send" class="btn btn-main">Have Socrates write questions</button>
+      </form>
+      <div class="ways" id="ways">
         <button type="button" id="quiz-start-btn" class="btn btn-main" disabled>Quiz me</button>
         <button type="button" id="start-btn" class="btn" disabled>Go through the cards</button>
         <button type="button" id="start-tutor-btn" class="btn" disabled>Learn with Socrates</button>
       </div>
       <p id="start-error" class="note bad hidden" role="alert"></p>
+      <p id="ask-line" class="ask-line hidden"><span id="ask-text"></span> <button type="button" id="ask-btn" class="link">Ask Socrates to write some</button></p>
       <details class="options" id="options">
         <summary><span id="options-line"></span> <span class="link">Change</span></summary>
         <div class="options-body">
@@ -84,6 +92,14 @@
       <p id="cards-empty" class="muted hidden" role="status"></p>
       <div id="cards-list" class="rows"></div>
       <button type="button" id="cards-more" class="link hidden"></button>
+    </section>
+
+    <section id="note-questions" class="under hidden" aria-labelledby="note-questions-title">
+      <div class="under-head">
+        <h2 id="note-questions-title">The questions</h2>
+        <button type="button" id="note-remove" class="link">Remove these notes</button>
+      </div>
+      <div id="note-questions-list" class="rows"></div>
     </section>
 
     <section class="under" id="recent" aria-labelledby="recent-title">
@@ -122,7 +138,7 @@
       <button type="button" id="mixed-end" class="link">Stop</button>
     </div>
     <div class="progress" role="progressbar" aria-label="Questions answered" aria-valuemin="0" aria-valuemax="100"><div id="mixed-progress"></div></div>
-    <p class="from"><span id="mixed-type"></span> <span id="mixed-deck"></span> <span id="mixed-via"></span></p>
+    <p class="from"><span id="mixed-type"></span> <span id="mixed-deck"></span> <span id="mixed-by"></span> <span id="mixed-via"></span></p>
     <h2 id="mixed-prompt" class="prompt" tabindex="-1"></h2>
     <pre id="mixed-code" class="code hidden"></pre>
     <div id="mixed-answer"></div>
@@ -265,6 +281,7 @@
 </main>
 
 <script src="/app.js" defer></script>
+<script src="/socrates.js" defer></script>
 <script src="/cards.js" defer></script>
 <script src="/quiz.js" defer></script>
 <script src="/tutor.js" defer></script>
