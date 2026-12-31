@@ -6,6 +6,7 @@ const screens = {
   setup: $('setup'),
   quiz: $('quiz'),
   results: $('results'),
+  tutor: $('tutor'),
   history: $('history'),
 };
 
@@ -100,9 +101,11 @@ async function loadDecks() {
     }
     sel.disabled = false;
     $('start-btn').disabled = !state.decks.length;
+    document.dispatchEvent(new CustomEvent('decksloaded', { detail: { decks: state.decks } }));
   } catch (e) {
     sel.innerHTML = '<option>Failed to load decks</option>';
     $('start-btn').disabled = true;
+    document.dispatchEvent(new CustomEvent('decksloaded', { detail: { decks: [] } }));
   }
 }
 
@@ -132,23 +135,27 @@ for (const r of document.querySelectorAll('input[name="quiz-mode"]')) {
   });
 }
 
-// Session type (daily review vs cluster session)
+// Session type (daily review vs cluster session vs socratic tutor)
 for (const r of document.querySelectorAll('input[name="session-type"]')) {
   r.addEventListener('change', (e) => {
     state.sessionType = e.target.value;
     const isCluster = state.sessionType === 'cluster';
-    $('daily-options').classList.toggle('hidden', isCluster);
+    const isTutor = state.sessionType === 'tutor';
+    $('daily-options').classList.toggle('hidden', isCluster || isTutor);
     $('cluster-options').classList.toggle('hidden', !isCluster);
+    if ($('tutor-options')) $('tutor-options').classList.toggle('hidden', !isTutor);
+    if ($('quiz-start-actions')) $('quiz-start-actions').classList.toggle('hidden', isTutor);
     // Cluster mode uses MC-style questions and doesn't need Anki decks
     if (isCluster) {
       const mcRadio = document.querySelector('input[name="quiz-mode"][value="mc"]');
       if (mcRadio) mcRadio.checked = true;
       state.mode = 'mc';
       $('start-btn').disabled = false;
-    } else {
+    } else if (!isTutor) {
       // Daily mode: only enable if decks have loaded
       $('start-btn').disabled = !state.decks.length;
     }
+    document.dispatchEvent(new CustomEvent('sessiontypechange', { detail: { sessionType: state.sessionType } }));
   });
 }
 
@@ -156,8 +163,11 @@ for (const r of document.querySelectorAll('input[name="session-type"]')) {
 
 function showScreen(name) {
   for (const k of Object.keys(screens)) {
-    screens[k].classList.toggle('active', k === name);
+    if (screens[k]) screens[k].classList.toggle('active', k === name);
   }
+  const mainEl = document.querySelector('main');
+  if (mainEl) mainEl.classList.toggle('wide', name === 'tutor');
+  document.dispatchEvent(new CustomEvent('screenchange', { detail: { screen: name } }));
 }
 
 function setModeUI() {
@@ -610,6 +620,8 @@ $('restart-btn').addEventListener('click', () => {
   if (dailyRadio) dailyRadio.checked = true;
   $('daily-options').classList.remove('hidden');
   $('cluster-options').classList.add('hidden');
+  if ($('tutor-options')) $('tutor-options').classList.add('hidden');
+  if ($('quiz-start-actions')) $('quiz-start-actions').classList.remove('hidden');
   showScreen('setup');
 });
 
@@ -700,6 +712,19 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// Shared bridge for public/tutor.js
+window.AnkiQuizzer = {
+  api,
+  showScreen,
+  escapeHtml,
+  getDecks: () => state.decks.slice(),
+  refreshHealthAndDecks: async () => {
+    const ok = await refreshHealth();
+    if (ok) await loadDecks();
+  },
+  openHistoryList,
+};
+
 // --- Boot --------------------------------------------------------------
 // --- History ----------------------------------------------------------
 
@@ -783,16 +808,19 @@ function renderHistoryList() {
         .map((k) => `<span class="pill-mini ${k}">${counts[k]} ${k}</span>`)
         .join(' ');
     }
+    const modeLabel = e.mode === 'mc'
+      ? 'Multiple choice'
+      : (e.mode === 'tutor' ? 'Socratic tutor' : 'Recall');
     li.innerHTML = `
       <div class="history-row-main">
         <div class="history-row-score">${e.score ?? 0}%</div>
         <div>
           <div class="history-row-title">
             <strong>${escapeHtml(e.deck)}</strong>
-            <span class="muted small">${e.mode === 'mc' ? 'Multiple choice' : 'Recall'}</span>
-            ${e.hasQuiz ? '' : '<span class="muted small" title="No quiz payload saved for this older entry">(no questions)</span>'}
+            <span class="muted small">${modeLabel}</span>
+            ${e.hasQuiz || e.mode === 'tutor' ? '' : '<span class="muted small" title="No quiz payload saved for this older entry">(no questions)</span>'}
           </div>
-          <div class="history-row-meta muted small">${dateLabel} · ${e.answered}/${e.requested} answered</div>
+          <div class="history-row-meta muted small">${dateLabel} · ${e.answered}/${e.requested} ${e.mode === 'tutor' ? 'rated' : 'answered'}</div>
         </div>
         <div class="history-row-counts">${countsHtml}</div>
       </div>`;
@@ -832,9 +860,10 @@ async function openHistoryDetail(index) {
 function renderHistoryDetail(entry) {
   $('history-score-big').textContent = `${entry.score ?? 0}%`;
   const when = new Date(entry.finishedAt).toLocaleString();
+  const modeLabel = entry.mode === 'mc' ? 'MC' : (entry.mode === 'tutor' ? 'Socratic Tutor' : 'Recall');
   $('history-score-detail').innerHTML =
-    `<strong>${escapeHtml(entry.deck)}</strong> · ${entry.mode === 'mc' ? 'MC' : 'Recall'} · ${escapeHtml(when)}<br>` +
-    `${entry.answered}/${entry.requested} answered`;
+    `<strong>${escapeHtml(entry.deck)}</strong> · ${modeLabel} · ${escapeHtml(when)}<br>` +
+    `${entry.answered}/${entry.requested} ${entry.mode === 'tutor' ? 'cards rated' : 'answered'}`;
 
   const list = $('history-card-list');
   list.innerHTML = '';
@@ -842,6 +871,40 @@ function renderHistoryDetail(entry) {
   const results = entry.results || [];
   const resultById = new Map();
   for (const r of results) resultById.set(String(r.id), r);
+
+  if (entry.mode === 'tutor') {
+    $('history-retake-btn').classList.add('hidden');
+    if (entry.tutorSummary) {
+      $('history-cluster-bg').classList.remove('hidden');
+      $('history-cluster-bg-heading').textContent = 'Tutor summary';
+      $('history-cluster-bg-text').textContent = entry.tutorSummary;
+      $('history-cluster-intuition-heading').textContent = 'Final skill map';
+      const skillsText = Array.isArray(entry.skills) && entry.skills.length
+        ? entry.skills.map((s) => `${s.name}: ${s.level}/5`).join(' · ')
+        : '(no skill map saved)';
+      $('history-cluster-intuition-text').textContent = skillsText;
+    }
+    if (!results.length) {
+      $('history-no-quiz-payload').textContent = 'No card ratings were applied in this tutoring session.';
+      $('history-no-quiz-payload').classList.remove('hidden');
+      return;
+    }
+    results.forEach((r, i) => {
+      const li = document.createElement('li');
+      const rating = r.rating || 'good';
+      li.innerHTML = `
+        <div class="rating-tag ${escapeHtml(rating)}">${escapeHtml(rating)}</div>
+        <div>
+          <div class="q">Card #${escapeHtml(String(r.id))}</div>
+          <div class="meta-line muted small">Applied from tutoring session · ${escapeHtml(entry.deck)}</div>
+        </div>`;
+      list.appendChild(li);
+    });
+    return;
+  }
+
+  $('history-retake-btn').classList.remove('hidden');
+  $('history-no-quiz-payload').textContent = "This older quiz didn't save its questions. Only the score is available above.";
 
   if (!quiz.length) {
     $('history-no-quiz-payload').classList.remove('hidden');
@@ -852,7 +915,9 @@ function renderHistoryDetail(entry) {
   const firstCluster = quiz.find((q) => q.cluster && (q.cluster.background || q.cluster.intuition))?.cluster;
   if (firstCluster) {
     $('history-cluster-bg').classList.remove('hidden');
+    $('history-cluster-bg-heading').textContent = 'Cluster background';
     $('history-cluster-bg-text').textContent = firstCluster.background || '(no background saved)';
+    $('history-cluster-intuition-heading').textContent = 'Intuition';
     $('history-cluster-intuition-text').textContent = firstCluster.intuition || '(no intuition saved)';
   }
 
@@ -935,6 +1000,19 @@ async function retakeFromHistory() {
   // Kick off the quiz automatically.
   await startQuiz();
 }
+
+// Shared bridge for public/tutor.js
+window.AnkiQuizzer = {
+  api,
+  showScreen,
+  escapeHtml,
+  getDecks: () => state.decks.slice(),
+  refreshHealthAndDecks: async () => {
+    const ok = await refreshHealth();
+    if (ok) await loadDecks();
+  },
+  openHistoryList,
+};
 
 // --- Boot --------------------------------------------------------------
 

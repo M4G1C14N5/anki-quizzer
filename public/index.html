@@ -47,6 +47,13 @@
           <span class="session-desc">AI-generated questions grouped by concept. Requires Goal + Notes.</span>
         </span>
       </label>
+      <label class="session-option">
+        <input type="radio" name="session-type" value="tutor">
+        <span class="session-card">
+          <strong>Socratic Tutor</strong>
+          <span class="session-desc">Live 1-on-1 tutoring with Socrates. Drill a deck or tag to mastery.</span>
+        </span>
+      </label>
     </div>
 
     <div id="daily-options">
@@ -92,7 +99,83 @@
       <textarea id="session-notes" rows="6" placeholder="e.g. paste your class notes or a transcript; the LLM will generate questions grounded in this material…"></textarea>
     </div>
 
-    <div class="actions">
+    <div id="tutor-options" class="hidden">
+      <div id="tutor-unconfigured" class="tutor-banner warn hidden" role="status">
+        <strong>Tutor channel not configured.</strong>
+        <span>Set <code>MC_API_URL</code> and <code>MC_TUTOR_SECRET</code> on the server to enable Socratic tutoring.</span>
+      </div>
+
+      <div id="tutor-rejoin-banner" class="tutor-banner info hidden" role="status">
+        <div class="tutor-banner-text">
+          <strong>Active tutoring session found</strong>
+          <span id="tutor-rejoin-label" class="muted small"></span>
+        </div>
+        <div class="tutor-banner-actions">
+          <button type="button" id="tutor-rejoin-btn" class="primary">Rejoin session</button>
+          <button type="button" id="tutor-dismiss-rejoin-btn" class="ghost">Dismiss</button>
+        </div>
+      </div>
+
+      <h2>Deck</h2>
+      <div class="deck-row">
+        <select id="tutor-deck-select" aria-label="Tutor deck" disabled>
+          <option>Loading decks...</option>
+        </select>
+        <button type="button" id="tutor-refresh-decks" class="ghost" title="Refresh decks and tags" aria-label="Refresh decks and tags">↻</button>
+      </div>
+
+      <h2>Tag filter <span class="muted small">(optional)</span></h2>
+      <div class="deck-row">
+        <select id="tutor-tag-select" aria-label="Tutor tag filter" disabled>
+          <option value="">All tags in deck</option>
+        </select>
+      </div>
+      <div id="tutor-preview-line" class="tutor-preview muted small" aria-live="polite"></div>
+
+      <h2>Target mastery level</h2>
+      <div class="mode-row">
+        <label class="mode-option">
+          <input type="radio" name="tutor-target" value="4" checked>
+          <span class="mode-card">
+            <strong>Level 4: Independent</strong>
+            <span class="mode-desc">Solve and explain concepts without hints.</span>
+          </span>
+        </label>
+        <label class="mode-option">
+          <input type="radio" name="tutor-target" value="5">
+          <span class="mode-card">
+            <strong>Level 5: Full mastery</strong>
+            <span class="mode-desc">Handle edge cases, adversarial checks, and teach it.</span>
+          </span>
+        </label>
+      </div>
+
+      <h2>Agent harness</h2>
+      <div class="mode-row">
+        <label class="mode-option">
+          <input type="radio" name="tutor-harness" value="claude" checked>
+          <span class="mode-card">
+            <strong>Claude</strong>
+            <span class="mode-desc">Standing approval. Starts automatically.</span>
+          </span>
+        </label>
+        <label class="mode-option">
+          <input type="radio" name="tutor-harness" value="agy">
+          <span class="mode-card">
+            <strong>Agy</strong>
+            <span class="mode-desc">Requires approval in Mission Control (#alerts).</span>
+          </span>
+        </label>
+      </div>
+
+      <div id="tutor-start-error" class="tutor-banner bad hidden" role="alert"></div>
+
+      <div class="actions">
+        <button type="button" id="start-tutor-btn" class="primary" disabled>Start tutoring</button>
+      </div>
+    </div>
+
+    <div class="actions" id="quiz-start-actions">
       <button id="start-btn" class="primary" disabled>Start quiz</button>
     </div>
 
@@ -171,6 +254,193 @@
     <div id="schedule-status" class="muted small"></div>
   </section>
 
+  <!-- SOCRATIC TUTOR SCREEN -->
+  <section id="tutor" class="screen" aria-label="Socratic tutoring session">
+    <div class="tutor-header">
+      <div class="tutor-header-left">
+        <h2 class="tutor-title" id="tutor-session-title">Tutoring session</h2>
+        <div class="tutor-badges">
+          <span class="tutor-badge" id="tutor-target-badge">Target 4/5</span>
+          <span class="tutor-badge" id="tutor-harness-badge">claude</span>
+          <span class="tutor-state-pill" id="tutor-state-pill" role="status" aria-live="polite">
+            <span class="dot" id="tutor-state-dot" aria-hidden="true"></span>
+            <span id="tutor-state-text">Starting...</span>
+          </span>
+        </div>
+      </div>
+      <div class="tutor-header-actions">
+        <button type="button" id="tutor-leave-btn" class="ghost">Back to setup</button>
+      </div>
+    </div>
+
+    <div id="tutor-poll-error" class="tutor-banner warn hidden" role="status" aria-live="polite"></div>
+
+    <div id="tutor-stalled-banner" class="tutor-banner warn hidden" role="alert">
+      <div class="tutor-banner-text">
+        <strong id="tutor-stalled-title">Socrates is taking longer than usual</strong>
+        <span id="tutor-stalled-desc" class="muted small"></span>
+      </div>
+      <div class="tutor-banner-actions">
+        <button type="button" id="tutor-stalled-retry-btn" class="ghost">Retry poll</button>
+        <a id="tutor-stalled-mc-link" class="btn-link" href="#" target="_blank" rel="noopener noreferrer">Open Mission Control</a>
+      </div>
+    </div>
+
+    <div id="tutor-error-banner" class="tutor-banner bad hidden" role="alert">
+      <div class="tutor-banner-text">
+        <strong id="tutor-error-title">Session interrupted</strong>
+        <span id="tutor-error-desc" class="muted small"></span>
+      </div>
+      <div class="tutor-banner-actions">
+        <button type="button" id="tutor-resume-poll-btn" class="primary">Check again</button>
+        <a id="tutor-error-mc-link" class="btn-link" href="#" target="_blank" rel="noopener noreferrer">Open Mission Control</a>
+        <button type="button" id="tutor-error-setup-btn" class="ghost">Back to setup</button>
+      </div>
+    </div>
+
+    <div class="tutor-layout">
+      <div class="tutor-main">
+        <!-- Startup / waiting state -->
+        <div id="tutor-startup-panel" class="tutor-card tutor-startup" role="status" aria-live="polite">
+          <div class="spinner" id="tutor-startup-spinner" aria-hidden="true"></div>
+          <h3 id="tutor-startup-heading">Starting tutor...</h3>
+          <p id="tutor-startup-desc" class="muted">Launching Socrates and loading your cards. CLI startup usually takes 15 to 45 seconds.</p>
+          <div class="tutor-startup-meta muted small">
+            <span id="tutor-startup-elapsed">0:00 elapsed</span>
+            <span id="tutor-startup-task-id"></span>
+          </div>
+          <div id="tutor-approval-actions" class="actions hidden">
+            <a id="tutor-approval-mc-link" class="btn-link primary-link" href="#" target="_blank" rel="noopener noreferrer">Open Mission Control to approve</a>
+          </div>
+        </div>
+
+        <!-- Active chat (one question at a time + collapsible history) -->
+        <div id="tutor-chat-panel" class="hidden">
+          <details id="tutor-history-details" class="tutor-history hidden">
+            <summary id="tutor-history-summary">Previous turns (0)</summary>
+            <div id="tutor-history-list" class="tutor-history-list"></div>
+          </details>
+
+          <article class="tutor-card tutor-question-card" aria-live="polite">
+            <div class="tutor-msg-head">
+              <span class="tutor-role-label">Socrates</span>
+              <span class="muted small" id="tutor-question-time"></span>
+            </div>
+            <div id="tutor-current-question" class="tutor-markdown"></div>
+          </article>
+
+          <div id="tutor-pending-reply" class="tutor-pending-reply hidden" role="status" aria-live="polite">
+            <div class="tutor-student-bubble">
+              <div class="tutor-msg-head">
+                <span class="tutor-role-label student">You</span>
+                <span class="muted small" id="tutor-student-time"></span>
+              </div>
+              <div id="tutor-student-last-text" class="tutor-student-text"></div>
+            </div>
+            <div class="tutor-thinking-row muted small">
+              <span class="mini-spinner" aria-hidden="true"></span>
+              <span id="tutor-thinking-text">Socrates is thinking...</span>
+            </div>
+          </div>
+
+          <div id="tutor-input-area" class="tutor-input-area">
+            <div class="tutor-commands" role="group" aria-label="Tutor commands">
+              <button type="button" class="cmd-btn" data-tutor-cmd="show progress">Show progress</button>
+              <button type="button" class="cmd-btn" data-tutor-cmd="easier">Easier</button>
+              <button type="button" class="cmd-btn" data-tutor-cmd="harder">Harder</button>
+              <button type="button" class="cmd-btn" data-tutor-cmd="just tell me">Just tell me</button>
+              <button type="button" class="cmd-btn cmd-wrap" data-tutor-cmd="I would like to wrap up and finish the session now.">Wrap up</button>
+            </div>
+
+            <form id="tutor-answer-form" class="tutor-answer-form">
+              <label for="tutor-answer-input" class="sr-only">Your answer</label>
+              <textarea id="tutor-answer-input" rows="4" maxlength="8000" placeholder="Type your answer here... (Ctrl+Enter to send)"></textarea>
+              <div id="tutor-send-error" class="tutor-send-error hidden" role="alert"></div>
+              <div class="tutor-answer-footer">
+                <span class="muted small" id="tutor-answer-hint">Ctrl+Enter to send</span>
+                <button type="submit" id="tutor-send-btn" class="primary">Send answer</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Completion & explicit Anki confirmation -->
+        <div id="tutor-result-panel" class="hidden">
+          <div class="tutor-card tutor-result-summary">
+            <div class="tutor-result-head">
+              <span id="tutor-outcome-badge" class="tutor-outcome-badge">Completed</span>
+              <span class="muted small" id="tutor-result-meta"></span>
+            </div>
+            <h3>Session summary</h3>
+            <p id="tutor-result-summary-text"></p>
+            <div id="tutor-goodbye-note" class="tutor-goodbye muted small hidden"></div>
+          </div>
+
+          <div id="tutor-confirm-notice" class="tutor-banner info" role="status">
+            <strong>Review before updating Anki.</strong>
+            <span>Nothing has been written to Anki yet. Check the ratings and new cards you want to apply, then click Confirm.</span>
+          </div>
+
+          <div id="tutor-apply-status" class="tutor-banner hidden" role="status" aria-live="polite"></div>
+
+          <div id="tutor-ratings-section" class="tutor-review-section">
+            <div class="tutor-review-head">
+              <h3>Suggested card ratings (<span id="tutor-ratings-count">0</span>)</h3>
+              <div class="tutor-review-toggles">
+                <button type="button" id="tutor-select-all-ratings" class="ghost small-btn">Select all</button>
+                <button type="button" id="tutor-clear-all-ratings" class="ghost small-btn">Select none</button>
+              </div>
+            </div>
+            <p id="tutor-ratings-empty" class="muted small hidden">No card ratings were suggested in this session.</p>
+            <ol id="tutor-ratings-list" class="tutor-review-list"></ol>
+          </div>
+
+          <div id="tutor-newcards-section" class="tutor-review-section">
+            <div class="tutor-review-head">
+              <h3>Suggested new cards (<span id="tutor-newcards-count">0</span>)</h3>
+              <div class="tutor-newcards-deck-row hidden" id="tutor-newcards-deck-wrap">
+                <label for="tutor-newcards-deck" class="muted small">Add to deck:</label>
+                <select id="tutor-newcards-deck"></select>
+              </div>
+            </div>
+            <p id="tutor-newcards-empty" class="muted small hidden">No new cards were suggested in this session.</p>
+            <ol id="tutor-newcards-list" class="tutor-review-list"></ol>
+          </div>
+
+          <div class="actions tutor-confirm-actions" id="tutor-confirm-actions">
+            <button type="button" id="tutor-confirm-apply-btn" class="primary">Confirm &amp; apply to Anki</button>
+            <button type="button" id="tutor-skip-apply-btn" class="ghost">Skip Anki updates</button>
+          </div>
+
+          <div class="actions hidden" id="tutor-post-apply-actions">
+            <button type="button" id="tutor-new-session-btn" class="primary">New session</button>
+            <button type="button" id="tutor-view-history-btn" class="ghost">View history</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Skill Map Sidebar -->
+      <aside class="tutor-sidebar" aria-label="Skill map">
+        <div class="tutor-card skill-map-card">
+          <div class="skill-map-header">
+            <h3>Skill map</h3>
+            <span class="skill-map-overall" id="skill-map-overall">--</span>
+          </div>
+          <div class="skill-map-overall-bar" id="skill-map-overall-bar" aria-hidden="true"></div>
+          <p class="muted small" id="skill-map-empty">Skill map will appear after Socrates completes the diagnostic.</p>
+          <ul class="skill-map-list" id="skill-map-list"></ul>
+          <details class="skill-map-ascii-wrap hidden" id="skill-map-ascii-wrap">
+            <summary>ASCII view</summary>
+            <pre class="skill-map-ascii" id="skill-map-ascii"></pre>
+          </details>
+          <div class="skill-map-legend muted">
+            0 unaware · 1 heard · 2 follow · 3 help · 4 independent · 5 mastery
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
   <!-- HISTORY SCREEN -->
   <section id="history" class="screen">
     <h2>Quiz history</h2>
@@ -191,9 +461,9 @@
         <div class="score-detail" id="history-score-detail"></div>
       </div>
       <div class="cluster-bg hidden" id="history-cluster-bg">
-        <h3>Cluster background</h3>
+        <h3 id="history-cluster-bg-heading">Cluster background</h3>
         <p id="history-cluster-bg-text"></p>
-        <h3>Intuition</h3>
+        <h3 id="history-cluster-intuition-heading">Intuition</h3>
         <p id="history-cluster-intuition-text"></p>
       </div>
       <h3>Questions</h3>
@@ -204,5 +474,6 @@
 </main>
 
 <script src="/app.js" defer></script>
+<script src="/tutor.js" defer></script>
 </body>
 </html>

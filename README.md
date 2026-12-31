@@ -10,10 +10,11 @@ Deploy anywhere with Docker.
 
 ## Features
 
-- **Three quiz modes**
+- **Four study modes**
   - **Recall** — see front → reveal back → rate Again / Hard / Good / Easy
   - **Multiple Choice** — LLM-generated distractors with per-option explanations (see [llm-cluster-mc.md](references/llm-cluster-mc.md))
-  - **Session** — generate a fresh quiz from pasted summary + memory, no deck required (see [session-mode.md](references/session-mode.md))
+  - **Notes (Session)** — generate a fresh quiz from pasted goal + notes, no deck required (see [session-mode.md](references/session-mode.md))
+  - **Socratic Tutor** — live 1-on-1 Socratic tutoring through Mission Control's `socrates` agent with a live skill map, skill command buttons, and explicit confirmation before applying Anki ratings or adding new cards
 - **Automatic Anki scheduling** — quiz results reschedule cards via AnkiConnect (`setDueDate` + ease adjustment)
 - **Deck picker** — fetches live deck list from Anki
 - **Quiz history** — persisted locally (JSONL); in-app browser coming soon
@@ -79,6 +80,9 @@ Quick reference:
 | `LLM_MODEL` | optional | Default `MiniMax-M3`                     |
 | `LLM_CACHE_DIR` | optional          | Cluster cache dir (default `./data/llm-cache`) |
 | `LLM_TIMEOUT_MS` | optional         | Default `30000` (use `90000` for reasoning models) |
+| `MC_API_URL` | for Socratic Tutor | Mission Control API base URL (server-side proxy only) |
+| `MC_TUTOR_SECRET` | for Socratic Tutor | Bearer token for Mission Control `/api/tutor/*` |
+| `MC_PUBLIC_URL` | optional | Dashboard link shown for approval/recovery |
 
 ---
 
@@ -89,6 +93,14 @@ Quick reference:
 | GET    | `/api/health`          | Fast liveness check                        |
 | GET    | `/api/health/full`     | AnkiConnect reachability probe             |
 | GET    | `/api/decks`           | List all decks from Anki                   |
+| GET    | `/api/tags`            | List tags (all or scoped to `?deck=...`)   |
+| GET    | `/api/tutor/config`    | Tutor channel availability + MC link       |
+| GET    | `/api/tutor/preview`   | Matching card count + saved skills for deck/tag |
+| POST   | `/api/tutor/sessions`  | Start a Socratic tutoring session via MC   |
+| GET    | `/api/tutor/:taskId/messages` | Long-poll tutoring messages, map, and result |
+| POST   | `/api/tutor/:taskId/messages` | Post a student answer or skill command |
+| POST   | `/api/tutor/:taskId/apply` | Apply student-confirmed Anki ratings & new cards |
+| POST   | `/api/tutor/:taskId/skip`  | Record skipped Anki updates without writing to Anki |
 | POST   | `/api/quiz`            | Start a quiz → returns N cards             |
 | POST   | `/api/finish`          | Submit answers, reschedule in Anki         |
 | POST   | `/api/session-quiz`    | Generate MC quiz from session summary + memory — see [session-mode.md](references/session-mode.md) |
