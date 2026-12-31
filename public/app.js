@@ -924,8 +924,10 @@ function rate(rating) {
   }
 }
 
+// Shows the results with the ratings to review. Nothing goes to Anki until Confirm is pressed.
 async function finishQuiz() {
   stopQuizTimer();
+  hideAnkiReview();
   showScreen('results');
   renderResults({
     mode: state.mode,
@@ -963,16 +965,98 @@ async function finishQuiz() {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    $('schedule-status').textContent = r.scheduled > 0
-      ? `✓ Rescheduled ${r.scheduled} card${r.scheduled === 1 ? '' : 's'} in Anki.`
-      : 'Saved to history. No cards were rescheduled.';
-    if (r.failures && r.failures.length) {
-      $('schedule-status').textContent += ` (${r.failures.length} failures, see console)`;
-    }
+    $('schedule-status').textContent = 'Saved to history.';
+    showAnkiReview(r.review);
+  } catch (e) {
+    $('schedule-status').textContent = `Could not save this quiz: ${e.message}`;
+  }
+}
+
+// --- Confirming ratings for Anki ---------------------------------------
+
+const RATING_CHOICES = [['again', 'Again'], ['hard', 'Hard'], ['good', 'Good'], ['easy', 'Easy'], ['', "Don't save"]];
+let ankiReview = null;
+
+function hideAnkiReview() {
+  ankiReview = null;
+  $('anki-review').classList.add('hidden');
+}
+
+function chosenRatings() {
+  return [...document.querySelectorAll('#card-list .rating-select')]
+    .filter((s) => s.value)
+    .map((s) => ({ cardId: Number(s.dataset.cardId), rating: s.value }));
+}
+
+function updateConfirmLabel() {
+  const n = chosenRatings().length;
+  $('anki-confirm-btn').textContent = `Confirm: save ${n} rating${n === 1 ? '' : 's'} to Anki`;
+  $('anki-confirm-btn').disabled = !n;
+}
+
+function showAnkiReview(review) {
+  if (!review || review.confirmedAt) return;
+  ankiReview = review;
+  const rated = new Map(review.ratings.map((r) => [r.cardId, r.rating]));
+  for (const li of document.querySelectorAll('#card-list li[data-card-id]')) {
+    const cardId = Number(li.dataset.cardId);
+    if (!rated.has(cardId)) continue;
+    const select = document.createElement('select');
+    select.className = 'rating-select';
+    select.dataset.cardId = cardId;
+    select.setAttribute('aria-label', `Rating for ${li.querySelector('.q').textContent.slice(0, 80)}`);
+    for (const [value, text] of RATING_CHOICES) select.add(new Option(text, value, false, value === rated.get(cardId)));
+    select.addEventListener('change', updateConfirmLabel);
+    li.appendChild(select);
+  }
+  $('anki-review-text').className = '';
+  $('anki-review-text').textContent = 'Nothing is saved to Anki yet. Check the ratings below, then confirm.';
+  document.querySelector('.anki-review-actions').classList.remove('hidden');
+  $('anki-skip-btn').disabled = false;
+  $('anki-review').classList.remove('hidden');
+  updateConfirmLabel();
+}
+
+function closeAnkiReview(message, ok = true) {
+  for (const s of document.querySelectorAll('#card-list .rating-select')) s.disabled = true;
+  document.querySelector('.anki-review-actions').classList.add('hidden');
+  $('anki-review-text').className = ok ? 'ok' : 'bad';
+  $('anki-review-text').textContent = message;
+}
+
+$('anki-confirm-btn').addEventListener('click', async () => {
+  if (!ankiReview) return;
+  const { id } = ankiReview;
+  $('anki-confirm-btn').disabled = true;
+  $('anki-skip-btn').disabled = true;
+  try {
+    const r = await api(`/api/reviews/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ ratings: chosenRatings() }),
+    });
+    if (ankiReview?.id !== id) return;
+    const failed = new Set(r.failures.map((f) => f.id)).size;
+    closeAnkiReview(
+      `Saved ${r.scheduled} rating${r.scheduled === 1 ? '' : 's'} to Anki.${failed ? ` ${failed} could not be saved completely: ${r.failures[0].error}` : ''}`,
+      !failed,
+    );
     loadDecks();
   } catch (e) {
-    $('schedule-status').textContent = `Schedule error: ${e.message}`;
+    if (ankiReview?.id !== id) return;
+    if (e.status === 409) return closeAnkiReview(e.message);
+    $('anki-review-text').className = 'bad';
+    $('anki-review-text').textContent = `Not saved: ${e.message}`;
+    $('anki-skip-btn').disabled = false;
+    updateConfirmLabel();
   }
+});
+
+$('anki-skip-btn').addEventListener('click', () => closeAnkiReview('Not saved to Anki. Your cards are unchanged.'));
+
+// Ending early still shows the review, for the cards answered so far.
+function stopQuiz() {
+  if (state.results.length) finishQuiz();
+  else endQuiz();
 }
 
 function endQuiz() {
@@ -998,7 +1082,7 @@ function endQuiz() {
 document.querySelectorAll('.fc-end-trigger').forEach((btn) => {
   btn.addEventListener('click', (e) => {
     e.preventDefault();
-    endQuiz();
+    stopQuiz();
   });
 });
 
@@ -1298,6 +1382,7 @@ function renderNotesCoverage() {
 }
 
 async function finishNotesQuiz() {
+  hideAnkiReview();
   notesState.active = false;
   showScreen('results');
   renderResults({
@@ -1389,6 +1474,7 @@ function renderResults({ mode, sessionType, deck, results }) {
   list.innerHTML = '';
   for (const r of results) {
     const li = document.createElement('li');
+    if (sessionType !== 'cluster') li.dataset.cardId = r.id;
     if (mode === 'mc') {
       const tagClass = r.correct ? 'good' : 'again';
       const tagLabel = r.correct ? '✓' : '✗';
@@ -1398,7 +1484,7 @@ function renderResults({ mode, sessionType, deck, results }) {
       li.innerHTML = `
         <div class="rating-tag ${tagClass}">${tagLabel}</div>
         <div>
-          <div class="q">${escapeHtml(r.front)}</div>
+          <div class="q">${escapeHtml(r.front.replace(/```\n?/g, ''))}</div>
           <div class="a">${escapeHtml(r.back)}</div>
           ${metaHtml}
         </div>`;
@@ -1406,7 +1492,7 @@ function renderResults({ mode, sessionType, deck, results }) {
       li.innerHTML = `
         <div class="rating-tag ${escapeHtml(r.rating)}">${escapeHtml(r.rating)}</div>
         <div>
-          <div class="q">${escapeHtml(r.front)}</div>
+          <div class="q">${escapeHtml(r.front.replace(/```\n?/g, ''))}</div>
           <div class="a">${escapeHtml(r.back)}</div>
           <div class="meta-line">card #${r.id} · ${escapeHtml(r.deck)} · interval ${r.interval}d · ease ${(r.ease / 1000).toFixed(2)}</div>
         </div>`;
@@ -1450,7 +1536,7 @@ document.addEventListener('keydown', (e) => {
 
   if (e.key === 'Escape') {
     e.preventDefault();
-    endQuiz();
+    stopQuiz();
     return;
   }
 

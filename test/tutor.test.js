@@ -256,7 +256,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     fs.rmSync(tmpDataDir, { recursive: true, force: true });
   });
 
-  it('keeps existing recall quiz flow working unchanged', async () => {
+  it('finishing a recall quiz returns the ratings to confirm', async () => {
     const qRes = await fetch(`${appBaseUrl}/api/quiz`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -277,7 +277,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     });
     assert.equal(fRes.status, 200);
     const fData = await fRes.json();
-    assert.equal(fData.scheduled, 2);
+    assert.deepEqual(fData.review.ratings, [{ cardId: 101, rating: 'good' }, { cardId: 102, rating: 'easy' }]);
   });
 
   it('never writes to Anki during tutor start, chat, completion, or skip — only on explicit apply', async () => {

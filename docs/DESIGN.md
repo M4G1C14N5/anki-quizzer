@@ -22,7 +22,7 @@ stop being top-level modes: recall is Cards, multiple choice is one question typ
 - Ratings are saved with `setDueDate`, which moves the due date but is not a review: Anki's own
   history does not record it (102 of 115 cards show 0 reviews). `answerCards` runs Anki's
   real scheduler. Phase 2 switches to it.
-- Multiple-choice quizzes write to Anki when they end, without asking.
+- Quizzes wrote to Anki when they ended, without asking. Now see "Writing to Anki".
 - Questions were cached by the exact set of cards picked. The pick is random, so the cache almost
   never matched.
 
@@ -83,6 +83,13 @@ Input: deck, tag or everything; number of questions; question types. Cards that 
 or were asked least go first. For a deck, up to 1 in 5 questions comes from linked cards in other decks, marked
 as such; this can be turned off. For each card the least-asked stored question is used. The type mix aims for
 half multiple choice, a fifth true/false and the rest short answer. A small deck gives a shorter quiz.
+
+## Writing to Anki
+
+Ending a quiz stores its ratings as a **review** and shows them. Tom can change or drop each one; only Confirm
+(`POST /api/reviews/:id/confirm`) writes them, once. The normal Anki client refuses every action that is not
+a known read. Only `lib/anki-writer.js` changes Anki, and only the confirm routes for reviews and tutoring results
+use it. `test/no-unconfirmed-writes.test.js` fails if a quiz writes earlier.
 
 ## Tutor: feasibility
 

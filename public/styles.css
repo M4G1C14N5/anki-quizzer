@@ -2688,6 +2688,33 @@ kbd {
 .card-list .a { color: var(--text-secondary); font-size: 0.88rem; white-space: pre-wrap; }
 .card-list .meta-line { color: var(--muted); font-size: 0.76rem; margin-top: 0.3rem; }
 
+.card-list .rating-select {
+  grid-column: 2;
+  justify-self: start;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+}
+
+/* Ratings waiting for confirmation */
+.anki-review {
+  grid-column: 1 / -1;
+  padding: 1rem;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+.anki-review p { margin: 0; }
+.anki-review p.ok { color: var(--accent); }
+.anki-review p.bad { color: #fca5a5; }
+.anki-review-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.85rem; }
+.anki-review-actions button { min-height: 44px; }
+
 /* History */
 .history-shell {
   max-width: 980px;

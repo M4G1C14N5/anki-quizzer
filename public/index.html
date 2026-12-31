@@ -954,6 +954,13 @@
   <!-- 5. QUIZ RESULTS SCREEN -->
   <section id="results" class="screen" aria-label="Quiz results">
     <div class="results-grid">
+      <div id="anki-review" class="anki-review hidden">
+        <p id="anki-review-text" role="status"></p>
+        <div class="anki-review-actions">
+          <button id="anki-confirm-btn" class="btn-primary" type="button">Confirm</button>
+          <button id="anki-skip-btn" class="btn-secondary" type="button">Don't save to Anki</button>
+        </div>
+      </div>
       <aside class="panel results-summary-col">
         <div class="panel-head">
           <h2 class="panel-title">SESSION RESULTS</h2>

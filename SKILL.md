@@ -18,7 +18,7 @@ Self-hosted flashcard quiz app with two modes: **recall** (standard flashcard) a
 1. Serve the app (Docker or Node.js)
 2. Open the web UI → pick a deck → pick question count → choose Recall or MC mode
 3. Answer cards in the browser
-4. On quiz completion, the app calls AnkiConnect to reschedule each card based on performance
+4. At the end you review the ratings; only pressing Confirm sends them to Anki
 
 ## Deployment
 
@@ -76,7 +76,8 @@ All endpoints are on the quizzer server (default `localhost:4318`).
 | GET    | `/api/health/full`    | AnkiConnect reachability         |
 | GET    | `/api/decks`          | `{decks: ["Deck1", "Deck2"]}`   |
 | POST   | `/api/quiz`           | Start quiz → returns cards       |
-| POST   | `/api/finish`         | Submit answers, reschedule cards |
+| POST   | `/api/finish`         | Save a finished quiz, return ratings to confirm |
+| POST   | `/api/reviews/:id/confirm` | Write the confirmed ratings to Anki |
 | GET    | `/api/history`         | Full quiz history (JSONL)        |
 | POST   | `/api/session-quiz`    | Generate MC quiz from session goal + notes |
 

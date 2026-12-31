@@ -20,12 +20,8 @@
 //        -> { concepts: [{title, background, intuition, quiz:[...5 MCQs]}] }
 //        (legacy fields `summary`/`memory` are accepted as aliases for `goal`/`notes`)
 //   POST /api/finish {deck, count, mode, sessionType?, results:[...], quiz?:[...], goal?, notes?}
-//        -> schedules via setDueDate + setEaseFactors; returns { saved, scheduled }
-//        Cluster sessions (sessionType:'cluster' OR any synthetic IDs in results)
-//        skip Anki scheduling entirely; everything is still persisted to history.
-//        The full quiz payload (questions, options, cluster bg) is persisted so
-//        the history view can replay the quiz without re-fetching from Anki.
-//        For cluster sessions `goal`/`notes` are persisted to history.
+//        -> saves to history, returns { saved, review } with the ratings to confirm. Never writes to Anki.
+//   POST /api/reviews/:id/confirm {ratings:[{cardId, rating}]} -> writes the confirmed ratings to Anki
 //   GET  /api/last-results        -> last quiz summary
 //   GET  /api/history             -> { count, history: [...] } (list view, no quiz payload)
 //   GET  /api/history/:index      -> single history entry with full quiz payload
@@ -39,10 +35,12 @@ const { callLLM } = require('./lib/llm');
 const { fillSessionPrompt } = require('./lib/prompts');
 const tutorLib = require('./lib/tutor');
 const { createAnki } = require('./lib/anki');
+const { createAnkiWriter, RATINGS } = require('./lib/anki-writer');
 const cardStore = require('./lib/cards');
 const { openDb } = require('./lib/db');
 const { refreshBank } = require('./lib/questions/bank');
 const { createQuiz, getAnswers } = require('./lib/quizzes');
+const { createReview, confirmReview } = require('./lib/reviews');
 const { quizRoutes } = require('./routes/quizzes');
 const { stripHtml } = require('./lib/text');
 
@@ -62,7 +60,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // --- AnkiConnect helpers -----------------------------------------------
 
-const anki = createAnki({ url: ANKI_URL, timeoutMs: ANKI_TIMEOUT_MS });
+const anki = createAnki({ url: ANKI_URL, timeoutMs: ANKI_TIMEOUT_MS }); // read-only
+const ankiWriter = createAnkiWriter(createAnki({ url: ANKI_URL, timeoutMs: ANKI_TIMEOUT_MS, allowWrites: true }));
 
 const cardSync = cardStore.createSync({
   db,
@@ -82,97 +81,6 @@ async function ankiOk() {
   } catch (e) {
     return { ok: false, error: e.message };
   }
-}
-
-// --- Scheduling policy -------------------------------------------------
-// Again=1min, Hard=6min, Good=+1day, Easy=+4days. AnkiConnect doesn't
-// expose timestamp scheduling so sub-day intervals use days=0 (immediately due).
-
-const RATINGS = { again: 1, hard: 2, good: 3, easy: 4 };
-
-function scheduleForRating(rating) {
-  switch (rating) {
-    case 'again': return { days: '0', easeDelta: -50 };
-    case 'hard':  return { days: '0', easeDelta: -50 };
-    case 'good':  return { days: '1', easeDelta: 0 };
-    case 'easy':  return { days: '4', easeDelta: +100 };
-    default: return null;
-  }
-}
-
-// Apply AnkiConnect scheduling for [{ id, rating }] where rating is again|hard|good|easy.
-// Shared by /api/finish (existing quiz modes) and /api/tutor/:taskId/apply (only after
-// explicit student confirmation).
-async function applyAnkiRatings(ratingEntries) {
-  let scheduled = 0;
-  const failures = [];
-  const byDays = new Map();
-  const easeDeltas = [];
-
-  for (const entry of ratingEntries) {
-    const sched = scheduleForRating(entry.rating);
-    if (!sched) continue;
-    if (!byDays.has(sched.days)) byDays.set(sched.days, []);
-    byDays.get(sched.days).push(entry.id);
-    if (sched.easeDelta) easeDeltas.push({ id: entry.id, delta: sched.easeDelta });
-  }
-
-  for (const [days, ids] of byDays) {
-    try {
-      await anki('setDueDate', { cards: ids, days });
-      scheduled += ids.length;
-    } catch (e) {
-      for (const id of ids) failures.push({ id, error: `setDueDate: ${e.message}` });
-    }
-  }
-
-  if (easeDeltas.length) {
-    try {
-      const infos = await anki('cardsInfo', { cards: easeDeltas.map((e) => e.id) });
-      const factorById = new Map();
-      for (const c of infos) factorById.set(c.cardId, c.factor || 2500);
-      const newFactors = easeDeltas.map((e) => {
-        const cur = factorById.get(e.id) || 2500;
-        return Math.max(1300, Math.min(5000, cur + e.delta));
-      });
-      await anki('setEaseFactors', {
-        cards: easeDeltas.map((e) => e.id),
-        easeFactors: newFactors,
-      });
-    } catch (e) {
-      for (const ed of easeDeltas) {
-        failures.push({ id: ed.id, error: `setEaseFactors: ${e.message}` });
-      }
-    }
-  }
-
-  return { scheduled, failures };
-}
-
-// Add new Basic notes to Anki one by one so a single duplicate doesn't fail the whole batch.
-async function addAnkiNotes(newCards) {
-  const added = [];
-  const failures = [];
-  for (const [index, card] of newCards.entries()) {
-    try {
-      const noteId = await anki('addNote', {
-        note: {
-          deckName: card.deckName,
-          modelName: 'Basic',
-          fields: {
-            Front: card.front,
-            Back: card.back,
-          },
-          options: { allowDuplicate: false },
-          tags: card.tags || [],
-        },
-      });
-      added.push({ index, noteId, front: card.front, deckName: card.deckName });
-    } catch (e) {
-      failures.push({ index, front: card.front, error: e.message });
-    }
-  }
-  return { added, failures };
 }
 
 async function fetchCardsByIds(cardIds) {
@@ -638,7 +546,7 @@ app.post('/api/tutor/:taskId/apply', async (req, res, next) => {
     let scheduled = 0;
     let ratingFailures = [];
     if (ratings.length) {
-      const rOut = await applyAnkiRatings(ratings.map((r) => ({ id: r.cardId, rating: r.rating })));
+      const rOut = await ankiWriter.applyRatings(ratings.map((r) => ({ id: r.cardId, rating: r.rating })));
       scheduled = rOut.scheduled;
       ratingFailures = rOut.failures;
     }
@@ -646,7 +554,7 @@ app.post('/api/tutor/:taskId/apply', async (req, res, next) => {
     let addedNotes = [];
     let noteFailures = [];
     if (newCards.length) {
-      const nOut = await addAnkiNotes(newCards);
+      const nOut = await ankiWriter.addNotes(newCards);
       addedNotes = nOut.added;
       noteFailures = nOut.failures;
     }
@@ -883,9 +791,7 @@ app.post('/api/finish', async (req, res, next) => {
       return 'daily';
     })();
 
-    let scheduled = 0;
     let skipped = 0;
-    const failures = [];
 
     function ratingForResult(r) {
       if (mode === 'mc') {
@@ -893,34 +799,19 @@ app.post('/api/finish', async (req, res, next) => {
         return null;
       }
       const rating = String(r.rating || '').toLowerCase();
-      return RATINGS[rating] ? rating : null;
+      return RATINGS.includes(rating) ? rating : null;
     }
 
-    // Cluster/session-mode results (synthetic IDs like "session-0" OR
-    // `sessionType: "cluster"`) are persisted to history but never sent to
-    // AnkiConnect — they have no real cardId. We filter at push time so
-    // only real Anki IDs are scheduled; `scheduled` then naturally reflects
-    // only real cards. Cluster entries still count toward `score` and
-    // `byRating` because those iterate `results` directly.
-    const toSchedule = [];
+    // Notes sessions have made-up ids and no card in Anki, so there is nothing to rate.
+    const ratings = [];
     for (const r of results) {
       const rating = ratingForResult(r);
       if (!rating) continue;
-      if (isSyntheticResult(r)) {
-        skipped++;
-        continue;
-      }
-      toSchedule.push({ id: r.id, rating });
+      if (isSyntheticResult(r) || !Number.isSafeInteger(Number(r.id))) skipped++;
+      else ratings.push({ cardId: Number(r.id), rating });
     }
-
-    const schedOut = await applyAnkiRatings(toSchedule);
-    scheduled = schedOut.scheduled;
-    failures.push(...schedOut.failures);
-
-    console.log(
-      `[finish] deck=${deck || 'All'} mode=${mode === 'mc' ? 'mc' : 'recall'}` +
-      ` scheduled=${scheduled} skipped=${skipped} (cluster/synthetic session IDs)`,
-    );
+    // Nothing is written to Anki here: this only stores the ratings to confirm.
+    const review = createReview(db, { ratings });
 
     const summary = {
       finishedAt: new Date().toISOString(),
@@ -950,12 +841,11 @@ app.post('/api/finish', async (req, res, next) => {
           results.length) *
           100,
       ),
-      scheduled,
+      reviewId: review ? review.id : null,
       skipped,
       skippedReason: skipped
         ? 'cluster/synthetic session IDs (no real Anki cardId)'
         : null,
-      failures,
       // Persist the full quiz payload (questions, options, cluster background)
       // so the history view can replay the quiz without re-fetching from Anki.
       // For cluster sessions this is the LLM-generated quiz; for daily sessions
@@ -967,8 +857,18 @@ app.post('/api/finish', async (req, res, next) => {
     await fsp.writeFile(LAST_RESULTS, JSON.stringify(summary, null, 2));
     await fsp.appendFile(HISTORY, JSON.stringify(summary) + '\n');
 
-    res.json({ saved: true, scheduled, summary });
+    res.json({ saved: true, review, summary });
   } catch (e) { next(e); }
+});
+
+// The Confirm button. The only route that changes cards in Anki after a quiz.
+app.post('/api/reviews/:id/confirm', async (req, res, next) => {
+  try {
+    res.json(await confirmReview(db, req.params.id, req.body && req.body.ratings, ankiWriter));
+  } catch (e) {
+    if (e.status >= 400 && e.status < 500) return res.status(e.status).json({ error: e.message, ...e.extra });
+    next(e);
+  }
 });
 
 app.get('/api/last-results', async (_req, res) => {
