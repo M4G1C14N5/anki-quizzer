@@ -35,6 +35,7 @@
 //   GET  /                        -> static public/index.html
 
 const express = require('express');
+const net = require('net');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -50,6 +51,10 @@ const ANKI_TIMEOUT_MS = parseInt(process.env.ANKI_TIMEOUT_MS || '8000', 10);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const LAST_RESULTS = path.join(DATA_DIR, 'last-results.json');
 const HISTORY = path.join(DATA_DIR, 'history.jsonl');
+
+// Node gives up on a connect after 250ms by default when the host has several addresses.
+// A connection dropped by AnkiConnect's small backlog is only retried after 1s.
+net.setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -432,8 +437,9 @@ app.get('/api/decks/stats', async (_req, res, next) => {
       // no history file yet
     }
 
-    // Fetch total & due counts via AnkiConnect findCards in bounded batches
-    const CONCURRENCY = 6;
+    // Two findCards calls per deck, one deck at a time: AnkiConnect is single-threaded
+    // with a listen backlog of about 5, so a larger burst gets connections dropped.
+    const CONCURRENCY = 1;
     const stats = new Array(deckNames.length);
     for (let i = 0; i < deckNames.length; i += CONCURRENCY) {
       const slice = deckNames.slice(i, i + CONCURRENCY);

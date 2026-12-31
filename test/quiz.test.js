@@ -96,6 +96,29 @@ describe('/api/quiz mc mode, deck smaller than count', () => {
   });
 });
 
+describe('/api/decks/stats', () => {
+  it('never opens more connections than the AnkiConnect backlog holds', async () => {
+    let open = 0; let max = 0;
+    const names = Array.from({ length: 8 }, (_, i) => `Deck ${i}`);
+    const anki = await listen((req, res) => {
+      max = Math.max(max, ++open);
+      let raw = '';
+      req.on('data', (d) => { raw += d; });
+      req.on('end', () => setTimeout(() => {
+        open--;
+        const { action } = JSON.parse(raw);
+        res.end(JSON.stringify({ result: action === 'deckNames' ? names : [1, 2], error: null }));
+      }, 20));
+    });
+    const app = await startApp({ ANKI_URL: urlOf(anki) });
+    try {
+      const body = await (await fetch(`${app.base}/api/decks/stats`)).json();
+      assert.equal(body.totalCards, 16);
+      assert.ok(max <= 4, `max parallel calls: ${max}`);
+    } finally { app.stop(); await close(anki); }
+  });
+});
+
 describe('dead AnkiConnect', () => {
   let app; let hung;
   after(async () => { if (app) app.stop(); if (hung) await close(hung); });
