@@ -75,19 +75,19 @@ input[type=range] { accent-color: var(--green); }
 
 /* Subjects: the decks as words. A topic lights every deck it connects. */
 .lead { font-size: 1.3rem; font-weight: 650; line-height: 1.25; }
-.subjects { display: flex; flex-wrap: wrap; gap: 0.1em 0.55em; margin-top: 0.35em; font-size: clamp(2rem, 6.4vw, 4rem); line-height: 1.16; }
+.subjects { display: flex; flex-wrap: wrap; gap: 0.1em 0.55em; margin-top: 0.35em; font-size: clamp(1.9rem, 4.4vw, 3.1rem); line-height: 1.16; }
 .subjects .muted { font-size: var(--text); }
 .subject { color: #7f9f8c; font-weight: 700; letter-spacing: -0.025em; transition: color 0.15s; }
 .subject:hover { color: var(--chalk); }
 .subject.linked { color: var(--chalk); }
 .subject.active { color: var(--green); text-decoration: underline; text-decoration-thickness: 0.07em; text-underline-offset: 0.14em; }
-.due { font-size: var(--small); font-weight: 500; letter-spacing: 0; color: var(--yellow); margin-left: 0.4em; display: inline-block; vertical-align: clamp(0.8rem, 2.9vw, 1.75rem); }
+.due { font-size: var(--small); font-weight: 500; letter-spacing: 0; color: var(--yellow); margin-left: 0.4em; display: inline-block; vertical-align: clamp(0.75rem, 2vw, 1.35rem); }
 .topics { display: flex; flex-wrap: wrap; gap: 0 1.15rem; margin-top: 1.4rem; }
 .topic { color: var(--soft); padding: 0.4rem 0; }
 .topic:hover { color: var(--chalk); }
 .topic.active { color: var(--green); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
 
-.study { margin-top: var(--gap); }
+.study { margin-top: clamp(2rem, 4vw, 2.75rem); }
 .scope-line { font-size: 1.3rem; line-height: 1.4; max-width: 60ch; }
 .ways { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.1rem; }
 .btn { display: inline-block; min-height: 3.1rem; padding: 0.7rem 1.35rem; border-radius: 0.6rem; background: var(--raised); color: var(--chalk); font-weight: 600; text-align: center; text-decoration: none; }
