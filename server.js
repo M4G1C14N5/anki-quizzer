@@ -42,6 +42,7 @@ const crypto = require('crypto');
 const { callLLM } = require('./lib/llm');
 const { fillSessionPrompt, fillClusterPrompt } = require('./lib/prompts');
 const clusterCache = require('./lib/cluster-cache');
+const tutorLib = require('./lib/tutor');
 
 const PORT = parseInt(process.env.PORT || '4318', 10);
 const ANKI_URL = process.env.ANKI_URL || 'http://anki-desktop:8765';
@@ -121,6 +122,102 @@ function scheduleForRating(rating) {
     case 'easy':  return { days: '4', easeDelta: +100 };
     default: return null;
   }
+}
+
+// Apply AnkiConnect scheduling for [{ id, rating }] where rating is again|hard|good|easy.
+// Shared by /api/finish (existing quiz modes) and /api/tutor/:taskId/apply (only after
+// explicit student confirmation).
+async function applyAnkiRatings(ratingEntries) {
+  let scheduled = 0;
+  const failures = [];
+  const byDays = new Map();
+  const easeDeltas = [];
+
+  for (const entry of ratingEntries) {
+    const sched = scheduleForRating(entry.rating);
+    if (!sched) continue;
+    if (!byDays.has(sched.days)) byDays.set(sched.days, []);
+    byDays.get(sched.days).push(entry.id);
+    if (sched.easeDelta) easeDeltas.push({ id: entry.id, delta: sched.easeDelta });
+  }
+
+  for (const [days, ids] of byDays) {
+    try {
+      await anki('setDueDate', { cards: ids, days });
+      scheduled += ids.length;
+    } catch (e) {
+      for (const id of ids) failures.push({ id, error: `setDueDate: ${e.message}` });
+    }
+  }
+
+  if (easeDeltas.length) {
+    try {
+      const infos = await anki('cardsInfo', { cards: easeDeltas.map((e) => e.id) });
+      const factorById = new Map();
+      for (const c of infos) factorById.set(c.cardId, c.factor || 2500);
+      const newFactors = easeDeltas.map((e) => {
+        const cur = factorById.get(e.id) || 2500;
+        return Math.max(1300, Math.min(5000, cur + e.delta));
+      });
+      await anki('setEaseFactors', {
+        cards: easeDeltas.map((e) => e.id),
+        easeFactors: newFactors,
+      });
+    } catch (e) {
+      for (const ed of easeDeltas) {
+        failures.push({ id: ed.id, error: `setEaseFactors: ${e.message}` });
+      }
+    }
+  }
+
+  return { scheduled, failures };
+}
+
+// Add new Basic notes to Anki one by one so a single duplicate doesn't fail the whole batch.
+async function addAnkiNotes(newCards) {
+  const added = [];
+  const failures = [];
+  for (const [index, card] of newCards.entries()) {
+    try {
+      const noteId = await anki('addNote', {
+        note: {
+          deckName: card.deckName,
+          modelName: 'Basic',
+          fields: {
+            Front: card.front,
+            Back: card.back,
+          },
+          options: { allowDuplicate: false },
+          tags: card.tags || [],
+        },
+      });
+      added.push({ index, noteId, front: card.front, deckName: card.deckName });
+    } catch (e) {
+      failures.push({ index, front: card.front, error: e.message });
+    }
+  }
+  return { added, failures };
+}
+
+async function fetchCardsByIds(cardIds) {
+  if (!Array.isArray(cardIds) || !cardIds.length) return [];
+  const info = await anki('cardsInfo', { cards: cardIds });
+  const out = [];
+  for (const c of info) {
+    if (!c || !c.fields) continue;
+    const fieldNames = Object.keys(c.fields || {});
+    const frontField = fieldNames[0];
+    const backField = fieldNames[1] || fieldNames[0];
+    out.push({
+      id: c.cardId,
+      front: stripHtml(c.fields[frontField]?.value || ''),
+      back: stripHtml(c.fields[backField]?.value || ''),
+      deckName: c.deckName || '',
+      interval: c.interval || 0,
+      ease: c.ease || 0,
+    });
+  }
+  return out;
 }
 
 // Cluster/session-mode results carry synthetic IDs like "session-0" (set in
@@ -267,10 +364,14 @@ app.get('/api/health', async (_req, res) => {
 
 app.get('/api/health/full', async (_req, res) => {
   const ok = await ankiOk();
+  const tutorCfg = tutorLib.getTutorConfig();
   res.json({
     ok: ok.ok,
     ankiUrl: ANKI_URL,
     ankiVersion: ok.version || null,
+    tutorConfigured: tutorCfg.configured,
+    llmConfigured: Boolean(process.env.LLM_API_KEY),
+    llmModel: process.env.LLM_MODEL || null,
     error: ok.error || null,
     port: PORT,
     time: new Date().toISOString(),
@@ -281,6 +382,461 @@ app.get('/api/decks', async (_req, res, next) => {
   try {
     const decks = await anki('deckNames');
     res.json({ decks });
+  } catch (e) { next(e); }
+});
+
+app.get('/api/decks/stats', async (_req, res, next) => {
+  try {
+    const deckNames = (await anki('deckNames')) || [];
+
+    // Read local history to attach real lastStudiedAt timestamps per deck
+    const lastByDeck = new Map();
+    try {
+      const buf = await fsp.readFile(HISTORY, 'utf8');
+      for (const line of buf.split('\n')) {
+        if (!line) continue;
+        try {
+          const entry = JSON.parse(line);
+          const rawDeck = typeof entry.deck === 'string' ? entry.deck.trim() : '';
+          if (!rawDeck || !entry.finishedAt) continue;
+          // Strip optional " (#tag)" suffix from tutor labels so deck matches
+          const baseDeck = rawDeck.replace(/\s*\(#[^)]+\)\s*$/, '').trim();
+          const prev = lastByDeck.get(baseDeck);
+          if (!prev || String(entry.finishedAt) > String(prev)) {
+            lastByDeck.set(baseDeck, entry.finishedAt);
+          }
+        } catch {
+          // ignore malformed line
+        }
+      }
+    } catch {
+      // no history file yet
+    }
+
+    // Fetch total & due counts via AnkiConnect findCards in bounded batches
+    const CONCURRENCY = 6;
+    const stats = new Array(deckNames.length);
+    for (let i = 0; i < deckNames.length; i += CONCURRENCY) {
+      const slice = deckNames.slice(i, i + CONCURRENCY);
+      const batch = await Promise.all(slice.map(async (name) => {
+        const escaped = tutorLib.escapeAnkiTerm(name);
+        try {
+          const [allIds, dueIds] = await Promise.all([
+            anki('findCards', { query: `deck:"${escaped}"` }),
+            anki('findCards', { query: `deck:"${escaped}" is:due` }),
+          ]);
+          return {
+            name,
+            total: Array.isArray(allIds) ? allIds.length : 0,
+            due: Array.isArray(dueIds) ? dueIds.length : 0,
+            lastStudiedAt: lastByDeck.get(name) || null,
+          };
+        } catch {
+          return {
+            name,
+            total: 0,
+            due: 0,
+            lastStudiedAt: lastByDeck.get(name) || null,
+          };
+        }
+      }));
+      for (let j = 0; j < batch.length; j++) {
+        stats[i + j] = batch[j];
+      }
+    }
+
+    const totalCards = stats.reduce((sum, d) => sum + d.total, 0);
+    const totalDue = stats.reduce((sum, d) => sum + d.due, 0);
+    res.json({ decks: stats, totalCards, totalDue });
+  } catch (e) { next(e); }
+});
+
+app.get('/api/tags', async (req, res, next) => {
+  try {
+    const deck = typeof req.query.deck === 'string' ? req.query.deck.trim() : '';
+    if (!deck || deck === 'All') {
+      const tags = await anki('getTags');
+      return res.json({ deck: 'All', tags: (tags || []).slice().sort((a, b) => a.localeCompare(b)) });
+    }
+    const noteIds = await anki('findNotes', { query: `deck:"${tutorLib.escapeAnkiTerm(deck)}"` });
+    if (!noteIds || !noteIds.length) {
+      return res.json({ deck, tags: [] });
+    }
+    const notes = await anki('notesInfo', { notes: noteIds });
+    const tagSet = new Set();
+    for (const n of (notes || [])) {
+      for (const t of (n && n.tags ? n.tags : [])) {
+        if (t) tagSet.add(t);
+      }
+    }
+    const tags = Array.from(tagSet).sort((a, b) => a.localeCompare(b));
+    res.json({ deck, tags });
+  } catch (e) { next(e); }
+});
+
+// --- Socratic Tutor proxy routes (Mission Control /api/tutor/*) --------
+
+app.get('/api/tutor/config', (_req, res) => {
+  const cfg = tutorLib.getTutorConfig();
+  res.json({
+    configured: cfg.configured,
+    mcPublicUrl: cfg.publicUrl,
+  });
+});
+
+app.get('/api/tutor/preview', async (req, res, next) => {
+  try {
+    const deck = typeof req.query.deck === 'string' ? req.query.deck.trim() : '';
+    const tag = typeof req.query.tag === 'string' ? req.query.tag.trim() : '';
+    const q = tutorLib.buildCardQuery({ deck, tag });
+    if (q.error) {
+      return res.json({
+        deck: deck || 'All',
+        tag: tag || null,
+        label: null,
+        cardCount: 0,
+        maxCards: tutorLib.MAX_CARDS,
+        savedSkills: [],
+        error: q.error,
+      });
+    }
+    const cardIds = await anki('findCards', { query: q.query });
+    const savedSkills = await tutorLib.loadSavedSkills(DATA_DIR, q.deckName, q.tag);
+    res.json({
+      deck: q.deckName,
+      tag: q.tag,
+      label: q.label,
+      cardCount: Array.isArray(cardIds) ? cardIds.length : 0,
+      maxCards: tutorLib.MAX_CARDS,
+      savedSkills,
+    });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/tutor/sessions', async (req, res, next) => {
+  try {
+    const cfg = tutorLib.getTutorConfig();
+    if (!cfg.configured) {
+      return res.status(503).json({
+        error: 'Tutor integration is not configured on the server (set MC_API_URL and MC_TUTOR_SECRET).',
+      });
+    }
+
+    const body = req.body || {};
+    const q = tutorLib.buildCardQuery({ deck: body.deck, tag: body.tag });
+    if (q.error) return res.status(400).json({ error: q.error });
+
+    const target = Number(body.target ?? 4);
+    if (!Number.isInteger(target) || target < 1 || target > 5) {
+      return res.status(400).json({ error: 'target must be a whole number from 1 to 5.' });
+    }
+    const harness = body.harness === 'agy' ? 'agy' : 'claude';
+
+    const cardIds = await anki('findCards', { query: q.query });
+    if (!Array.isArray(cardIds) || !cardIds.length) {
+      return res.status(400).json({ error: `No cards found for ${q.label}.` });
+    }
+
+    // Shuffle before capping so large decks get a representative sample if > MAX_CARDS.
+    const poolIds = cardIds.length > tutorLib.MAX_CARDS
+      ? shuffleInPlace(cardIds.slice()).slice(0, tutorLib.MAX_CARDS)
+      : cardIds;
+    const rawCards = await fetchCardsByIds(poolIds);
+    const savedSkills = await tutorLib.loadSavedSkills(DATA_DIR, q.deckName, q.tag);
+    const fitted = tutorLib.fitCardsToContextBudget({
+      deckLabel: q.label,
+      target,
+      skills: savedSkills,
+      rawCards,
+    });
+
+    if (!fitted.cards.length) {
+      return res.status(400).json({ error: `No cards with non-empty text found for ${q.label}.` });
+    }
+
+    const mcRes = await tutorLib.mcRequest(cfg, '/api/tutor/sessions', {
+      method: 'POST',
+      body: {
+        deck: q.label,
+        target,
+        harness,
+        skills: savedSkills,
+        cards: fitted.cards,
+      },
+      timeoutMs: 15_000,
+    });
+
+    if (mcRes.status !== 201) {
+      return res.status(mcRes.status).json(mcRes.body);
+    }
+
+    const cardsById = {};
+    for (const c of fitted.cards) {
+      cardsById[String(c.id)] = { id: c.id, front: c.front, back: c.back };
+    }
+
+    await tutorLib.saveSessionMeta(DATA_DIR, mcRes.body.taskId, {
+      taskId: mcRes.body.taskId,
+      deck: q.label,
+      deckName: q.deckName,
+      tag: q.tag,
+      target,
+      harness,
+      cardCount: fitted.cards.length,
+      totalAvailable: cardIds.length,
+      truncated: fitted.truncated || cardIds.length > tutorLib.MAX_CARDS,
+      startedAt: new Date().toISOString(),
+      cardsById,
+      applied: null,
+    });
+
+    console.log(
+      `[tutor] started taskId=${mcRes.body.taskId} deck="${q.label}" target=${target}` +
+      ` harness=${harness} cards=${fitted.cards.length}/${cardIds.length} state=${mcRes.body.state}`,
+    );
+
+    res.status(201).json({
+      ...mcRes.body,
+      deck: q.label,
+      deckName: q.deckName,
+      tag: q.tag,
+      target,
+      harness,
+      cardCount: fitted.cards.length,
+      totalAvailable: cardIds.length,
+      truncated: fitted.truncated || cardIds.length > tutorLib.MAX_CARDS,
+    });
+  } catch (e) {
+    if (e && e.status) return res.status(e.status).json({ error: e.message });
+    next(e);
+  }
+});
+
+app.get('/api/tutor/:taskId/messages', async (req, res, next) => {
+  try {
+    const cfg = tutorLib.getTutorConfig();
+    if (!cfg.configured) {
+      return res.status(503).json({ error: 'Tutor integration is not configured.' });
+    }
+    const taskId = String(req.params.taskId || '').trim();
+    const after = Math.max(0, parseInt(String(req.query.after ?? '0'), 10) || 0);
+    const wait = Math.max(0, Math.min(25, parseInt(String(req.query.wait ?? '0'), 10) || 0));
+
+    const qs = new URLSearchParams({ after: String(after), wait: String(wait) }).toString();
+    const mcRes = await tutorLib.mcRequest(cfg, `/api/tutor/${encodeURIComponent(taskId)}/messages?${qs}`, {
+      method: 'GET',
+      timeoutMs: (wait + 12) * 1000,
+    });
+
+    if (mcRes.status !== 200) {
+      return res.status(mcRes.status).json(mcRes.body);
+    }
+
+    const meta = await tutorLib.getSessionMeta(DATA_DIR, taskId);
+    const cardsById = { ...(meta && meta.cardsById ? meta.cardsById : {}) };
+
+    // When a result arrives, ensure we have front/back for every rated card (read-only lookup).
+    const resultCards = mcRes.body && mcRes.body.result && Array.isArray(mcRes.body.result.cards)
+      ? mcRes.body.result.cards
+      : [];
+    const missingIds = resultCards
+      .map((c) => Number(c.cardId))
+      .filter((id) => Number.isSafeInteger(id) && id > 0 && !cardsById[String(id)]);
+    if (missingIds.length) {
+      try {
+        const fetched = await fetchCardsByIds(missingIds);
+        for (const c of fetched) {
+          cardsById[String(c.id)] = { id: c.id, front: c.front, back: c.back, deckName: c.deckName };
+        }
+      } catch (e) {
+        console.warn(`[tutor] cardsInfo lookup failed for taskId=${taskId}: ${e.message}`);
+      }
+    }
+
+    res.json({
+      ...mcRes.body,
+      meta: meta
+        ? {
+            deck: meta.deck,
+            deckName: meta.deckName,
+            tag: meta.tag,
+            target: meta.target,
+            harness: meta.harness,
+            cardCount: meta.cardCount,
+            startedAt: meta.startedAt,
+            applied: meta.applied || null,
+          }
+        : null,
+      cardsById,
+      mcPublicUrl: cfg.publicUrl,
+    });
+  } catch (e) {
+    if (e && e.status) return res.status(e.status).json({ error: e.message });
+    next(e);
+  }
+});
+
+app.post('/api/tutor/:taskId/messages', async (req, res, next) => {
+  try {
+    const cfg = tutorLib.getTutorConfig();
+    if (!cfg.configured) {
+      return res.status(503).json({ error: 'Tutor integration is not configured.' });
+    }
+    const taskId = String(req.params.taskId || '').trim();
+    const text = req.body && typeof req.body.text === 'string' ? req.body.text : '';
+    const clientId = req.body && typeof req.body.clientId === 'string' ? req.body.clientId : null;
+
+    const mcRes = await tutorLib.mcRequest(cfg, `/api/tutor/${encodeURIComponent(taskId)}/messages`, {
+      method: 'POST',
+      body: { text, ...(clientId ? { clientId } : {}) },
+      timeoutMs: 15_000,
+    });
+    res.status(mcRes.status).json(mcRes.body);
+  } catch (e) {
+    if (e && e.status) return res.status(e.status).json({ error: e.message });
+    next(e);
+  }
+});
+
+// Explicitly confirmed by the student on completion. Never called automatically.
+app.post('/api/tutor/:taskId/apply', async (req, res, next) => {
+  try {
+    const taskId = String(req.params.taskId || '').trim();
+    if (!taskId) return res.status(400).json({ error: 'taskId is required.' });
+
+    const existingMeta = await tutorLib.getSessionMeta(DATA_DIR, taskId);
+    if (existingMeta && existingMeta.applied && !existingMeta.applied.skipped) {
+      return res.status(409).json({
+        error: 'Anki updates for this tutoring session were already applied.',
+        applied: existingMeta.applied,
+      });
+    }
+
+    const checked = tutorLib.validateApplyPayload(req.body);
+    if (checked.error) return res.status(400).json({ error: checked.error });
+
+    const { ratings, newCards, skills } = checked;
+
+    let scheduled = 0;
+    let ratingFailures = [];
+    if (ratings.length) {
+      const rOut = await applyAnkiRatings(ratings.map((r) => ({ id: r.cardId, rating: r.rating })));
+      scheduled = rOut.scheduled;
+      ratingFailures = rOut.failures;
+    }
+
+    let addedNotes = [];
+    let noteFailures = [];
+    if (newCards.length) {
+      const nOut = await addAnkiNotes(newCards);
+      addedNotes = nOut.added;
+      noteFailures = nOut.failures;
+    }
+
+    const deckLabel = (req.body && typeof req.body.deck === 'string' && req.body.deck.trim())
+      || (existingMeta && existingMeta.deck)
+      || 'Tutor';
+    const deckName = (req.body && typeof req.body.deckName === 'string' && req.body.deckName.trim())
+      || (existingMeta && existingMeta.deckName)
+      || deckLabel;
+    const tag = (req.body && typeof req.body.tag === 'string' && req.body.tag.trim())
+      || (existingMeta && existingMeta.tag)
+      || null;
+
+    if (skills.length) {
+      await tutorLib.saveSkills(DATA_DIR, deckName, tag, skills);
+    }
+
+    const appliedRecord = {
+      at: new Date().toISOString(),
+      skipped: false,
+      scheduled,
+      ratingFailures,
+      addedCount: addedNotes.length,
+      addedNotes,
+      noteFailures,
+    };
+
+    await tutorLib.saveSessionMeta(DATA_DIR, taskId, {
+      taskId,
+      deck: deckLabel,
+      deckName,
+      tag,
+      applied: appliedRecord,
+    });
+
+    const outcome = req.body && typeof req.body.outcome === 'string' ? req.body.outcome : 'completed';
+    const summaryText = req.body && typeof req.body.summary === 'string' ? req.body.summary.trim() : '';
+    const passedRatings = ratings.filter((r) => r.rating === 'good' || r.rating === 'easy').length;
+    const byRating = ratings.reduce((acc, r) => {
+      acc[r.rating] = (acc[r.rating] || 0) + 1;
+      return acc;
+    }, {});
+
+    const historyEntry = {
+      finishedAt: appliedRecord.at,
+      deck: deckLabel,
+      mode: 'tutor',
+      sessionType: 'tutor',
+      taskId,
+      outcome,
+      tutorSummary: summaryText,
+      skills,
+      requested: ratings.length,
+      answered: ratings.length,
+      byRating,
+      score: ratings.length ? Math.round((passedRatings / ratings.length) * 100) : (outcome === 'target_reached' ? 100 : 0),
+      scheduled,
+      addedNotes: addedNotes.length,
+      failures: [...ratingFailures, ...noteFailures],
+      quiz: null,
+      results: ratings.map((r) => ({ id: r.cardId, rating: r.rating, ease: r.ease })),
+    };
+
+    await fsp.writeFile(LAST_RESULTS, JSON.stringify(historyEntry, null, 2));
+    await fsp.appendFile(HISTORY, JSON.stringify(historyEntry) + '\n');
+
+    console.log(
+      `[tutor] confirmed apply taskId=${taskId} scheduled=${scheduled} addedNotes=${addedNotes.length}` +
+      ` failures=${ratingFailures.length + noteFailures.length}`,
+    );
+
+    res.json({
+      ok: true,
+      applied: appliedRecord,
+    });
+  } catch (e) { next(e); }
+});
+
+// Mark session as skipped (no Anki writes!). Optionally saves local skill map progress.
+app.post('/api/tutor/:taskId/skip', async (req, res, next) => {
+  try {
+    const taskId = String(req.params.taskId || '').trim();
+    if (!taskId) return res.status(400).json({ error: 'taskId is required.' });
+
+    const existingMeta = await tutorLib.getSessionMeta(DATA_DIR, taskId);
+    const deckName = (req.body && typeof req.body.deckName === 'string' && req.body.deckName.trim())
+      || (existingMeta && existingMeta.deckName)
+      || 'All';
+    const tag = (req.body && typeof req.body.tag === 'string' && req.body.tag.trim())
+      || (existingMeta && existingMeta.tag)
+      || null;
+    const skills = tutorLib.sanitizeSkillsForStart(req.body && req.body.skills);
+    if (skills.length) {
+      await tutorLib.saveSkills(DATA_DIR, deckName, tag, skills);
+    }
+
+    const appliedRecord = {
+      at: new Date().toISOString(),
+      skipped: true,
+      scheduled: 0,
+      addedCount: 0,
+    };
+    await tutorLib.saveSessionMeta(DATA_DIR, taskId, {
+      taskId,
+      applied: appliedRecord,
+    });
+    res.json({ ok: true, applied: appliedRecord });
   } catch (e) { next(e); }
 });
 
@@ -579,12 +1135,10 @@ app.post('/api/finish', async (req, res, next) => {
     // Cluster/session-mode results (synthetic IDs like "session-0" OR
     // `sessionType: "cluster"`) are persisted to history but never sent to
     // AnkiConnect — they have no real cardId. We filter at push time so
-    // the buckets below only contain real Anki IDs; `scheduled` then
-    // naturally reflects only real cards. Cluster entries still count
-    // toward `score` and `byRating` because those iterate `results`
-    // directly (not `byDays`).
-    const byDays = new Map();
-    const easeDeltas = [];
+    // only real Anki IDs are scheduled; `scheduled` then naturally reflects
+    // only real cards. Cluster entries still count toward `score` and
+    // `byRating` because those iterate `results` directly.
+    const toSchedule = [];
     for (const r of results) {
       const rating = ratingForResult(r);
       if (!rating) continue;
@@ -592,41 +1146,12 @@ app.post('/api/finish', async (req, res, next) => {
         skipped++;
         continue;
       }
-      const sched = scheduleForRating(rating);
-      if (!sched) continue;
-      if (!byDays.has(sched.days)) byDays.set(sched.days, []);
-      byDays.get(sched.days).push(r.id);
-      if (sched.easeDelta) easeDeltas.push({ id: r.id, delta: sched.easeDelta });
+      toSchedule.push({ id: r.id, rating });
     }
 
-    for (const [days, ids] of byDays) {
-      try {
-        await anki('setDueDate', { cards: ids, days });
-        scheduled += ids.length;
-      } catch (e) {
-        for (const id of ids) failures.push({ id, error: `setDueDate: ${e.message}` });
-      }
-    }
-
-    if (easeDeltas.length) {
-      try {
-        const infos = await anki('cardsInfo', { cards: easeDeltas.map((e) => e.id) });
-        const factorById = new Map();
-        for (const c of infos) factorById.set(c.cardId, c.factor || 2500);
-        const newFactors = easeDeltas.map((e) => {
-          const cur = factorById.get(e.id) || 2500;
-          return Math.max(1300, Math.min(5000, cur + e.delta));
-        });
-        await anki('setEaseFactors', {
-          cards: easeDeltas.map((e) => e.id),
-          easeFactors: newFactors,
-        });
-      } catch (e) {
-        for (const ed of easeDeltas) {
-          failures.push({ id: ed.id, error: `setEaseFactors: ${e.message}` });
-        }
-      }
-    }
+    const schedOut = await applyAnkiRatings(toSchedule);
+    scheduled = schedOut.scheduled;
+    failures.push(...schedOut.failures);
 
     console.log(
       `[finish] deck=${deck || 'All'} mode=${mode === 'mc' ? 'mc' : 'recall'}` +
@@ -739,7 +1264,15 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: err.message || String(err) });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[anki-quizzer] listening on :${PORT}, ANKI_URL=${ANKI_URL}` +
-    (process.env.LLM_API_KEY ? ' LLM=ON' : ' LLM=OFF'));
-});
+if (require.main === module) {
+  app.listen(PORT, '0.0.0.0', () => {
+    const tutorCfg = tutorLib.getTutorConfig();
+    console.log(
+      `[anki-quizzer] listening on :${PORT}, ANKI_URL=${ANKI_URL}` +
+      (process.env.LLM_API_KEY ? ' LLM=ON' : ' LLM=OFF') +
+      (tutorCfg.configured ? ` TUTOR=ON(${tutorCfg.apiUrl})` : ' TUTOR=OFF'),
+    );
+  });
+}
+
+module.exports = { app };
