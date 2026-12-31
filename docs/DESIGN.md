@@ -11,7 +11,7 @@ Decisions: [ADR-0001 storage](adr/0001-sqlite-card-graph-and-question-bank.md),
 | **Quiz** | Mixed questions about the cards, across decks where tags connect them | None needed; Socrates adds new and harder questions |
 | **Tutor** | A live Socratic session on a deck or tag | Socrates, live |
 
-The navigation will be these three plus History. "Recall vs multiple choice" stops being a mode: recall is Cards,
+The navigation is these three plus History. "Recall vs multiple choice" is no longer a mode: recall is Cards,
 multiple choice is one question type in Quiz. Notes-to-Quiz is gone: it only worked with MiniMax.
 
 ## What was wrong
@@ -131,7 +131,7 @@ we send: the cards of a topic together with linked cards from other decks, and t
 
 ## Phases
 
-1. This document, data layer, question bank, quiz API. The current multiple-choice mode uses the bank.
+1. This document, data layer, question bank, quiz API.
 2. Every Anki write behind a confirmation; MiniMax removed; ratings recorded as real reviews; new UI for Cards and
    Quiz; questions from Socrates once the approval rule is settled.
 3. Tutor context from the graph, history in SQLite, backup of `/data`, removal of old code.

@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const screens = {
   setup: $('setup'),
   quiz: $('quiz'),
+  mixed: $('mixed'),
   results: $('results'),
   tutor: $('tutor'),
   history: $('history'),
@@ -18,13 +19,10 @@ const state = {
   deck: null,
   deckSearch: '',
   count: 10,
-  mode: 'recall',     // 'recall' | 'mc'
-  sessionType: 'daily', // 'daily' | 'tutor'
+  section: 'cards',   // 'cards' | 'quiz' | 'tutor'
   cards: [],
   idx: 0,
   revealed: false,
-  mcAnswered: false,
-  mcPicked: null,
   results: [],
   quizStartedAt: null,
   quizTimer: null,
@@ -49,6 +47,12 @@ function formatDurationMMSS(ms) {
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+// Notes and separate multiple-choice quizzes no longer exist, but old ones are still in the history.
+function modeLabel(entry) {
+  if (entry.sessionType === 'cluster') return 'Notes quiz';
+  return { mixed: 'Quiz', mc: 'Multiple choice', tutor: 'Tutor' }[entry.mode] || 'Cards';
 }
 
 function formatRelativeTime(iso) {
@@ -144,7 +148,7 @@ function closeMobileMenu() {
 }
 
 function updateNavActive(screenName) {
-  const navKey = screenName === 'history' ? 'history' : 'setup';
+  const navKey = { history: 'history', quiz: 'cards', mixed: 'quiz' }[screenName] || state.section;
 
   document.querySelectorAll('.nav-pill, .mobile-nav-item').forEach((el) => {
     el.classList.toggle('active', el.getAttribute('data-nav') === navKey);
@@ -279,10 +283,10 @@ async function loadDecks() {
     }
     sel.disabled = false;
 
-    // Default to first deck if available and current deck isn't valid
+    // Fall back to all decks if the chosen one is gone
     if (state.decks.length) {
       if (!state.deck || (state.deck !== 'All' && !state.decks.includes(state.deck))) {
-        state.deck = state.decks[0];
+        state.deck = 'All';
       }
     } else {
       state.deck = 'All';
@@ -439,9 +443,7 @@ async function refreshDashboard() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'dash-recent-item';
-      const modeName = e.mode === 'tutor'
-        ? 'Socratic'
-        : (e.sessionType === 'cluster' ? 'Notes' : (e.mode === 'mc' ? 'MC' : 'Recall'));
+      const modeName = modeLabel(e);
       const when = formatRelativeTime(e.finishedAt);
       btn.innerHTML = `
         <strong>${escapeHtml(when ? `${when}: ${e.deck}` : e.deck)}</strong>
@@ -486,28 +488,20 @@ slider.addEventListener('input', () => {
 
 $('start-btn').addEventListener('click', startQuiz);
 
-for (const r of document.querySelectorAll('input[name="quiz-mode"]')) {
-  r.addEventListener('change', (e) => {
-    state.mode = e.target.value === 'mc' ? 'mc' : 'recall';
-  });
-}
+// Cards, Quiz and Tutor share the deck list; only the middle panel changes.
+const SECTION_TITLES = { cards: 'Cards', quiz: 'Quiz', tutor: 'Socratic tutor' };
 
-// Session type selector on Home
-for (const r of document.querySelectorAll('input[name="session-type"]')) {
-  r.addEventListener('change', (e) => {
-    state.sessionType = e.target.value;
-    const isTutor = state.sessionType === 'tutor';
-    $('daily-options').classList.toggle('hidden', isTutor);
-    $('tutor-options').classList.toggle('hidden', !isTutor);
-
-    if (isTutor && state.deck === 'All' && state.decks.length) {
-      selectDeck(state.decks[0]);
-    }
-    if (!isTutor) {
-      $('start-btn').disabled = !state.decks.length;
-    }
-    document.dispatchEvent(new CustomEvent('sessiontypechange', { detail: { sessionType: state.sessionType } }));
-  });
+function showSection(name) {
+  state.section = name;
+  $('config-title').textContent = SECTION_TITLES[name];
+  $('daily-options').classList.toggle('hidden', name !== 'cards');
+  $('quiz-options').classList.toggle('hidden', name !== 'quiz');
+  $('tutor-options').classList.toggle('hidden', name !== 'tutor');
+  // A tutoring session needs one deck.
+  if (name === 'tutor' && state.deck === 'All' && state.decks.length) selectDeck(state.decks[0]);
+  $('start-btn').disabled = !state.decks.length;
+  document.dispatchEvent(new CustomEvent('sessiontypechange', { detail: { sessionType: name } }));
+  showScreen('setup');
 }
 
 // --- Flash Cards Quiz Flow (#quiz) -------------------------------------
@@ -536,16 +530,9 @@ function stopQuizTimer() {
 }
 
 function setModeUI() {
-  const isMC = state.mode === 'mc';
-  $('quiz-actions').classList.toggle('hidden', isMC);
-  $('show-answer').classList.toggle('hidden', isMC);
-  $('mc-options').classList.toggle('hidden', !isMC);
-  $('mc-feedback').classList.add('hidden');
-  $('mc-explanations').classList.add('hidden');
-  $('mc-next-actions').classList.add('hidden');
+  $('quiz-actions').classList.remove('hidden');
+  $('show-answer').classList.remove('hidden');
   $('rate-actions').classList.add('hidden');
-  $('hotkeys-recall').classList.toggle('hidden', isMC);
-  $('hotkeys-mc').classList.toggle('hidden', !isMC);
 }
 
 async function startQuiz() {
@@ -555,16 +542,14 @@ async function startQuiz() {
   state.idx = 0;
   state.results = [];
   state.revealed = false;
-  state.mcAnswered = false;
-  state.mcPicked = null;
 
   $('start-btn').disabled = true;
-  showLoading(state.mode === 'mc' ? 'Loading questions...' : 'Loading cards...');
+  showLoading('Loading cards...');
 
   try {
     const data = await api('/api/quiz', {
       method: 'POST',
-      body: JSON.stringify({ deck: state.deck, count: state.count, mode: state.mode }),
+      body: JSON.stringify({ deck: state.deck, count: state.count }),
     });
     state.cards = data.cards || [];
     if (!state.cards.length) {
@@ -591,13 +576,12 @@ function renderCard() {
   const total = state.cards.length;
   const currentNum = state.idx + 1;
   const deckLabel = c.deckName || state.deck;
-  const modeTitle = state.mode === 'mc' ? 'Multiple Choice' : 'Recall Mode';
 
   $('q-index').textContent = String(currentNum);
   $('q-total').textContent = String(total);
   $('deck-label').textContent = deckLabel;
-  $('fc-drill-title').textContent = `${deckLabel} (${modeTitle})`;
-  $('fc-mobile-title').textContent = `${deckLabel} (${state.mode === 'mc' ? 'MC' : 'Recall'})`;
+  $('fc-drill-title').textContent = deckLabel;
+  $('fc-mobile-title').textContent = deckLabel;
 
   const pct = Math.round((state.results.length / Math.max(1, total)) * 100);
   const progressPct = Math.round((currentNum / Math.max(1, total)) * 100);
@@ -606,29 +590,15 @@ function renderCard() {
   $('fc-ring-pct').textContent = `${pct}% complete`;
   $('fc-mobile-progress').style.width = `${progressPct}%`;
 
-  const conceptLabel = $('concept-label');
-  if (c.cluster && c.cluster.title) {
-    conceptLabel.textContent = c.cluster.title;
-    conceptLabel.classList.remove('hidden');
-  } else {
-    conceptLabel.classList.add('hidden');
-  }
-
   $('card-front').innerHTML = renderCardTextHtml(c.front || '(empty)');
   $('card-back').innerHTML = renderCardTextHtml(c.back || '(empty)');
   $('card-back-wrap').classList.add('hidden');
 
   state.revealed = false;
-  state.mcAnswered = false;
-  state.mcPicked = null;
 
   setModeUI();
   renderFlashcardQueue();
   renderFlashcardMetrics(c);
-
-  if (state.mode === 'mc') {
-    renderMCOptions(c);
-  }
 }
 
 function renderFlashcardQueue() {
@@ -677,9 +647,6 @@ function renderFlashcardMetrics(card) {
   const answered = state.results.length;
   if (!answered) {
     $('fc-metric-acc').textContent = '--';
-  } else if (state.mode === 'mc') {
-    const ok = state.results.filter((r) => r.correct).length;
-    $('fc-metric-acc').textContent = `${Math.round((ok / answered) * 100)}% Correct`;
   } else {
     const ok = state.results.filter((r) => ['good', 'easy'].includes(r.rating)).length;
     $('fc-metric-acc').textContent = `${Math.round((ok / answered) * 100)}% Good/Easy`;
@@ -688,22 +655,15 @@ function renderFlashcardMetrics(card) {
   // Real session breakdown bars
   const barsWrap = $('fc-breakdown-bars');
   barsWrap.innerHTML = '';
-  const keys = state.mode === 'mc'
-    ? [
-        { k: 'correct', label: 'Correct', cls: 'good' },
-        { k: 'incorrect', label: 'Incorrect', cls: 'again' },
-      ]
-    : [
-        { k: 'easy', label: 'Easy', cls: 'easy' },
-        { k: 'good', label: 'Good', cls: 'good' },
-        { k: 'hard', label: 'Hard', cls: 'hard' },
-        { k: 'again', label: 'Again', cls: 'again' },
-      ];
+  const keys = [
+    { k: 'easy', label: 'Easy', cls: 'easy' },
+    { k: 'good', label: 'Good', cls: 'good' },
+    { k: 'hard', label: 'Hard', cls: 'hard' },
+    { k: 'again', label: 'Again', cls: 'again' },
+  ];
 
   for (const item of keys) {
-    const n = state.mode === 'mc'
-      ? state.results.filter((r) => (item.k === 'correct' ? r.correct : !r.correct)).length
-      : state.results.filter((r) => r.rating === item.k).length;
+    const n = state.results.filter((r) => r.rating === item.k).length;
     const barPct = answered ? Math.round((n / answered) * 100) : 0;
     const row = document.createElement('div');
     row.className = 'bar-row';
@@ -725,115 +685,6 @@ function renderFlashcardMetrics(card) {
   }
 }
 
-function renderMCOptions(card) {
-  const container = $('mc-options');
-  container.innerHTML = '';
-  if (!Array.isArray(card.options) || card.options.length === 0) {
-    container.textContent = '(no options for this card)';
-    return;
-  }
-  for (const opt of card.options) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mc-option';
-    btn.dataset.label = opt.label;
-    btn.dataset.correct = String(!!opt.isCorrect);
-    btn.innerHTML = `<span class="mc-letter">${escapeHtml(opt.label)}</span><span class="mc-text">${escapeHtml(opt.text)}</span>`;
-    btn.addEventListener('click', () => pickMCOption(btn, opt));
-    container.appendChild(btn);
-  }
-}
-
-function pickMCOption(btn, opt) {
-  if (state.mcAnswered) return;
-  state.mcAnswered = true;
-  state.mcPicked = opt;
-
-  const container = $('mc-options');
-  const card = state.cards[state.idx];
-
-  for (const b of container.querySelectorAll('.mc-option')) {
-    const isCorrect = b.dataset.correct === 'true';
-    b.disabled = true;
-    if (isCorrect) b.classList.add('correct');
-    else if (b === btn) b.classList.add('incorrect');
-    else b.classList.add('dim');
-  }
-
-  const fb = $('mc-feedback');
-  if (opt.isCorrect) {
-    fb.className = 'mc-feedback ok';
-    fb.innerHTML = '✓ Correct!';
-  } else {
-    const correctBtn = container.querySelector('.mc-option.correct');
-    const correctLabel = correctBtn ? correctBtn.dataset.label : '?';
-    const correctText = correctBtn ? correctBtn.querySelector('.mc-text').textContent : '';
-    fb.className = 'mc-feedback bad';
-    fb.innerHTML = `✗ Incorrect. The answer was <strong>${escapeHtml(correctLabel)}.</strong> ${escapeHtml(correctText)}`;
-  }
-  fb.classList.remove('hidden');
-
-  $('card-back-wrap').classList.remove('hidden');
-  renderMCExplanations($('mc-explanations'), card.options, opt.label);
-
-  state.results.push({
-    id: card.id,
-    correct: !!opt.isCorrect,
-    front: card.front,
-    back: card.back,
-    options: card.options,
-    pickedLabel: opt.label,
-    deck: card.deckName,
-    interval: card.interval,
-    ease: card.ease,
-    mode: 'mc',
-    sessionType: 'daily',
-  });
-
-  renderFlashcardMetrics(card);
-  $('mc-next-actions').classList.remove('hidden');
-}
-
-function mcNext() {
-  $('mc-next-actions').classList.add('hidden');
-  state.idx++;
-  if (state.idx >= state.cards.length) {
-    finishQuiz();
-  } else {
-    renderCard();
-  }
-}
-
-$('mc-next-btn').addEventListener('click', mcNext);
-
-function renderMCExplanations(container, options, pickedLabel) {
-  container.innerHTML = '';
-  if (!Array.isArray(options) || !options.some((o) => o.explanation)) {
-    container.classList.add('hidden');
-    return;
-  }
-  container.classList.remove('hidden');
-
-  for (const opt of options) {
-    const item = document.createElement('div');
-    const isCorrect = !!opt.isCorrect;
-    const isPicked = opt.label === pickedLabel;
-    item.className = `mc-explanation-item${isCorrect ? ' is-correct' : (isPicked ? ' is-wrong' : '')}`;
-
-    const label = document.createElement('span');
-    label.className = 'mc-ex-label';
-    label.textContent = opt.label;
-
-    const text = document.createElement('span');
-    text.className = 'mc-ex-text';
-    text.textContent = opt.explanation || '(No explanation available)';
-
-    item.appendChild(label);
-    item.appendChild(text);
-    container.appendChild(item);
-  }
-}
-
 $('show-answer').addEventListener('click', () => {
   $('card-back-wrap').classList.remove('hidden');
   $('quiz-actions').classList.add('hidden');
@@ -847,7 +698,7 @@ for (const btn of document.querySelectorAll('.rate-btn')) {
 
 function rate(rating) {
   const c = state.cards[state.idx];
-  if (!c || state.mode === 'mc') return;
+  if (!c) return;
   state.results.push({
     id: c.id,
     rating,
@@ -871,7 +722,6 @@ async function finishQuiz() {
   hideAnkiReview();
   showScreen('results');
   renderResults({
-    mode: state.mode,
     deck: state.deck,
     results: state.results,
   });
@@ -882,25 +732,13 @@ async function finishQuiz() {
       front: c.front,
       back: c.back,
       deckName: c.deckName || state.deck,
-      options: c.options || null,
-      cluster: c.cluster || null,
     }));
-    const payload = state.mode === 'mc'
-      ? {
-          deck: state.deck,
-          count: state.cards.length,
-          mode: 'mc',
-          sessionType: 'daily',
-          quiz: quizPayload,
-          results: state.results.map(({ id, correct, pickedLabel, sessionType }) => ({ id, correct, pickedLabel, sessionType })),
-        }
-      : {
-          deck: state.deck,
-          count: state.cards.length,
-          sessionType: 'daily',
-          quiz: quizPayload,
-          results: state.results.map(({ id, rating }) => ({ id, rating })),
-        };
+    const payload = {
+      deck: state.deck,
+      count: state.cards.length,
+      quiz: quizPayload,
+      results: state.results.map(({ id, rating }) => ({ id, rating })),
+    };
     const r = await api('/api/finish', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -1017,15 +855,9 @@ function endQuiz() {
   state.idx = 0;
   state.results = [];
   state.revealed = false;
-  state.mcAnswered = false;
-  state.mcPicked = null;
   $('card-back-wrap').classList.add('hidden');
   $('quiz-actions').classList.remove('hidden');
   $('rate-actions').classList.add('hidden');
-  $('mc-feedback').classList.add('hidden');
-  $('mc-explanations').classList.add('hidden');
-  $('mc-next-actions').classList.add('hidden');
-  $('mc-options').innerHTML = '';
   hideLoading();
   $('start-btn').disabled = !state.decks.length;
   showScreen('setup');
@@ -1040,71 +872,32 @@ document.querySelectorAll('.fc-end-trigger').forEach((btn) => {
 
 // --- Results Screen (#results) -----------------------------------------
 
-function renderResults({ mode, deck, results }) {
+function renderResults({ deck, results }) {
   const total = results.length;
-  let score = 0;
-  if (mode === 'mc') {
-    const correct = results.filter((r) => r.correct === true).length;
-    score = total ? Math.round((correct / total) * 100) : 0;
-  } else {
-    const good = results.filter((r) => ['good', 'easy'].includes(r.rating)).length;
-    score = total ? Math.round((good / total) * 100) : 0;
-  }
+  const counts = { again: 0, hard: 0, good: 0, easy: 0 };
+  for (const r of results) counts[r.rating]++;
+  const passed = counts.good + counts.easy;
+  const score = total ? Math.round((passed / total) * 100) : 0;
   $('score-big').textContent = `${score}%`;
   setSvgRing($('results-ring-fg'), score, 314.16);
+  $('score-detail').textContent = `${passed} of ${total} cards passed. Deck: ${deck}`;
 
-  const counts = { again: 0, hard: 0, good: 0, easy: 0, correct: 0, incorrect: 0 };
-  for (const r of results) {
-    if (mode === 'mc') counts[r.correct ? 'correct' : 'incorrect']++;
-    else counts[r.rating] = (counts[r.rating] || 0) + 1;
-  }
-
-  if (mode === 'mc') {
-    $('score-detail').innerHTML =
-      `<strong>${counts.correct}</strong> of <strong>${total}</strong> answered correctly<br>` +
-      `Mode: <strong>Multiple Choice</strong> · Deck: <strong>${escapeHtml(deck)}</strong>`;
-  } else {
-    const good = counts.good + counts.easy;
-    $('score-detail').innerHTML =
-      `<strong>${good}</strong> of <strong>${total}</strong> cards passed<br>` +
-      `Mode: <strong>Recall</strong> · Deck: <strong>${escapeHtml(deck)}</strong>`;
-  }
-
-  const bd = $('breakdown');
-  bd.innerHTML = '';
-  const keys = mode === 'mc' ? ['correct', 'incorrect'] : ['again', 'hard', 'good', 'easy'];
-  for (const k of keys) {
-    const p = document.createElement('div');
-    p.className = `pill ${k}`;
-    p.innerHTML = `<div class="n">${counts[k] || 0}</div><div class="l">${k}</div>`;
-    bd.appendChild(p);
-  }
+  $('breakdown-title').textContent = 'Breakdown';
+  $('breakdown').innerHTML = Object.entries(counts)
+    .map(([k, n]) => `<div class="pill ${k}"><div class="n">${n}</div><div class="l">${k}</div></div>`).join('');
 
   const list = $('card-list');
   list.innerHTML = '';
   for (const r of results) {
     const li = document.createElement('li');
     li.dataset.cardId = r.id;
-    if (mode === 'mc') {
-      const tagClass = r.correct ? 'good' : 'again';
-      const tagLabel = r.correct ? '✓' : '✗';
-      const metaHtml = `<div class="meta-line">${r.pickedLabel ? `You picked <strong>${escapeHtml(r.pickedLabel)}</strong> · ` : ''}card #${r.id} · ${escapeHtml(r.deck)}</div>`;
-      li.innerHTML = `
-        <div class="rating-tag ${tagClass}">${tagLabel}</div>
-        <div>
-          <div class="q">${escapeHtml(r.front.replace(/```\n?/g, ''))}</div>
-          <div class="a">${escapeHtml(r.back)}</div>
-          ${metaHtml}
-        </div>`;
-    } else {
-      li.innerHTML = `
-        <div class="rating-tag ${escapeHtml(r.rating)}">${escapeHtml(r.rating)}</div>
-        <div>
-          <div class="q">${escapeHtml(r.front.replace(/```\n?/g, ''))}</div>
-          <div class="a">${escapeHtml(r.back)}</div>
-          <div class="meta-line">card #${r.id} · ${escapeHtml(r.deck)} · interval ${r.interval}d · ease ${(r.ease / 1000).toFixed(2)}</div>
-        </div>`;
-    }
+    li.innerHTML = `
+      <div class="rating-tag ${escapeHtml(r.rating)}">${escapeHtml(r.rating)}</div>
+      <div>
+        <div class="q">${escapeHtml(r.front.replace(/```\n?/g, ''))}</div>
+        <div class="a">${escapeHtml(r.back)}</div>
+        <div class="meta-line">${escapeHtml(r.deck)}</div>
+      </div>`;
     list.appendChild(li);
   }
 }
@@ -1129,25 +922,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (state.mode === 'mc' && !state.mcAnswered) {
-    const k = e.key.toUpperCase();
-    if (['A', 'B', 'C', 'D'].includes(k)) {
-      const btn = $('mc-options').querySelector(`.mc-option[data-label="${k}"]`);
-      if (btn && !btn.disabled) {
-        e.preventDefault();
-        btn.click();
-        return;
-      }
-    }
-  }
-
-  if (state.mode === 'mc' && state.mcAnswered && (e.key === ' ' || e.key === 'Enter')) {
-    e.preventDefault();
-    mcNext();
-    return;
-  }
-
-  if (state.mode === 'recall' && !state.revealed && (e.key === ' ' || e.key === 'Enter')) {
+  if (!state.revealed && (e.key === ' ' || e.key === 'Enter')) {
     e.preventDefault();
     $('show-answer').click();
     return;
@@ -1165,7 +940,7 @@ document.addEventListener('keydown', (e) => {
 
 function handleNavTarget(target) {
   if (target === 'history') openHistoryList();
-  else showScreen('setup');
+  else showSection(target);
 }
 
 document.querySelectorAll('.nav-pill, .mobile-nav-item').forEach((btn) => {
@@ -1188,7 +963,7 @@ $('mobile-menu-btn').addEventListener('click', () => {
 
 $('view-history-btn').addEventListener('click', () => openHistoryList());
 $('history-back-btn').addEventListener('click', () => openHistoryList());
-$('history-new-quiz-btn').addEventListener('click', () => showScreen('setup'));
+$('history-new-quiz-btn').addEventListener('click', () => showSection('quiz'));
 $('history-retake-btn').addEventListener('click', () => retakeFromHistory());
 
 // --- History -----------------------------------------------------------
@@ -1230,7 +1005,7 @@ function renderHistoryList() {
     });
     const counts = e.byRating || {};
     let countsHtml = '';
-    if (e.mode === 'mc') {
+    if (e.mode === 'mc' || e.mode === 'mixed') {
       countsHtml = `<span class="pill-mini good">✓ ${counts.correct || 0}</span> ` +
                    `<span class="pill-mini again">✗ ${counts.incorrect || 0}</span>`;
     } else {
@@ -1240,9 +1015,6 @@ function renderHistoryList() {
         .map((k) => `<span class="pill-mini ${k}">${counts[k]} ${k}</span>`)
         .join(' ');
     }
-    const modeLabel = e.sessionType === 'cluster'
-      ? 'Notes-to-Quiz'
-      : (e.mode === 'mc' ? 'Multiple Choice' : (e.mode === 'tutor' ? 'Socratic Tutor' : 'Recall'));
 
     li.innerHTML = `
       <div class="history-row-main">
@@ -1250,7 +1022,7 @@ function renderHistoryList() {
         <div>
           <div class="history-row-title">
             <strong>${escapeHtml(e.deck)}</strong>
-            <span class="pill-mini">${escapeHtml(modeLabel)}</span>
+            <span class="pill-mini">${escapeHtml(modeLabel(e))}</span>
           </div>
           <div class="history-row-meta muted small">${escapeHtml(dateLabel)} &middot; ${e.answered}/${e.requested} ${e.mode === 'tutor' ? 'rated' : 'answered'}</div>
         </div>
@@ -1292,11 +1064,8 @@ async function openHistoryDetail(index) {
 function renderHistoryDetail(entry) {
   $('history-score-big').textContent = `${entry.score ?? 0}%`;
   const when = new Date(entry.finishedAt).toLocaleString();
-  const modeLabel = entry.sessionType === 'cluster'
-    ? 'Notes-to-Quiz'
-    : (entry.mode === 'mc' ? 'Multiple Choice' : (entry.mode === 'tutor' ? 'Socratic Tutor' : 'Recall'));
   $('history-score-detail').innerHTML =
-    `<strong>${escapeHtml(entry.deck)}</strong> &middot; ${escapeHtml(modeLabel)} &middot; ${escapeHtml(when)}<br>` +
+    `<strong>${escapeHtml(entry.deck)}</strong> &middot; ${escapeHtml(modeLabel(entry))} &middot; ${escapeHtml(when)}<br>` +
     `${entry.answered}/${entry.requested} ${entry.mode === 'tutor' ? 'cards rated' : 'answered'}`;
 
   const list = $('history-card-list');
@@ -1379,6 +1148,16 @@ function renderHistoryDetail(entry) {
           ${r.pickedLabel ? `<div class="meta-line">You picked <strong>${escapeHtml(r.pickedLabel)}</strong></div>` : '<div class="meta-line muted">(no answer recorded)</div>'}
           <div class="meta-line">card #${escapeHtml(String(q.id))} &middot; ${escapeHtml(q.deckName || entry.deck)}</div>
         </div>`;
+    } else if (entry.mode === 'mixed') {
+      li.innerHTML = `
+        <div class="rating-tag ${r.correct ? 'good' : 'again'}">${r.correct ? 'Right' : 'Wrong'}</div>
+        <div>
+          <div class="q">${i + 1}. ${escapeHtml(q.front)}</div>
+          ${q.code ? `<pre class="result-code">${escapeHtml(q.code)}</pre>` : ''}
+          <div class="a">${escapeHtml(q.back)}</div>
+          <div class="meta-line">You answered: ${escapeHtml(r.response || 'nothing')}</div>
+          <div class="meta-line">${escapeHtml(q.deckName)}</div>
+        </div>`;
     } else {
       const rating = r.rating || 'again';
       li.innerHTML = `
@@ -1399,25 +1178,19 @@ async function retakeFromHistory() {
 
   if (!state.decks.length) await loadDecks();
 
-  state.sessionType = 'daily';
-  const dailyRadio = document.querySelector('input[name="session-type"][value="daily"]');
-  if (dailyRadio) dailyRadio.checked = true;
-  $('daily-options').classList.remove('hidden');
-  $('tutor-options').classList.add('hidden');
-
-  state.mode = entry.mode === 'mc' ? 'mc' : 'recall';
-  const modeRadio = document.querySelector(`input[name="quiz-mode"][value="${state.mode}"]`);
-  if (modeRadio) modeRadio.checked = true;
-
   if (entry.deck && (entry.deck === 'All' || state.decks.includes(entry.deck))) {
     selectDeck(entry.deck);
+  }
+  if (entry.mode === 'mixed' || entry.mode === 'mc') {
+    const scope = entry.scope || { deck: entry.deck, types: ['mc'] };
+    return window.MixedQuiz.start({ ...scope, count: entry.requested || 10 });
   }
   const targetCount = entry.requested || entry.answered || 10;
   slider.value = String(Math.max(1, Math.min(20, targetCount)));
   out.textContent = slider.value;
   state.count = parseInt(slider.value, 10);
 
-  showScreen('setup');
+  showSection('cards');
   await startQuiz();
 }
 
@@ -1436,6 +1209,9 @@ window.AnkiQuizzer = {
     if (ok) await loadDecks();
   },
   openHistoryList,
+  showSection,
+  showAnkiReview,
+  hideAnkiReview,
 };
 
 // --- Boot --------------------------------------------------------------
