@@ -937,17 +937,22 @@ function updateConfirmLabel() {
 function showAnkiReview(review) {
   if (!review || review.confirmedAt) return;
   ankiReview = review;
-  const rated = new Map(review.ratings.map((r) => [r.cardId, r.rating]));
+  const rated = new Map(review.ratings.map((r) => [r.cardId, r]));
   for (const li of document.querySelectorAll('#card-list li[data-card-id]')) {
     const cardId = Number(li.dataset.cardId);
     if (!rated.has(cardId)) continue;
+    const { rating, early } = rated.get(cardId);
     const select = document.createElement('select');
     select.className = 'rating-select';
     select.dataset.cardId = cardId;
     select.setAttribute('aria-label', `Rating for ${li.querySelector('.q').textContent.slice(0, 80)}`);
-    for (const [value, text] of RATING_CHOICES) select.add(new Option(text, value, false, value === rated.get(cardId)));
+    for (const [value, text] of RATING_CHOICES) select.add(new Option(text, value, false, value === (early ? '' : rating)));
     select.addEventListener('change', updateConfirmLabel);
     li.appendChild(select);
+    const note = document.createElement('p');
+    note.className = 'rating-note';
+    if (early) note.textContent = 'Not due yet. Saving a pass now would push this card too far ahead.';
+    li.appendChild(note);
   }
   $('anki-review-text').className = '';
   $('anki-review-text').textContent = 'Nothing is saved to Anki yet. Check the ratings below, then confirm.';
@@ -975,11 +980,18 @@ $('anki-confirm-btn').addEventListener('click', async () => {
       body: JSON.stringify({ ratings: chosenRatings() }),
     });
     if (ankiReview?.id !== id) return;
-    const failed = new Set(r.failures.map((f) => f.id)).size;
+    const failed = r.failures.length;
     closeAnkiReview(
-      `Saved ${r.scheduled} rating${r.scheduled === 1 ? '' : 's'} to Anki.${failed ? ` ${failed} could not be saved completely: ${r.failures[0].error}` : ''}`,
+      `Saved ${r.scheduled} rating${r.scheduled === 1 ? '' : 's'} to Anki.${failed ? ` ${failed} not saved, see below.` : ''}`,
       !failed,
     );
+    const notes = new Map([
+      ...(r.next || []).map((n) => [n.cardId, `Next review: ${n.days ? `in ${n.days} day${n.days === 1 ? '' : 's'}` : 'later today'}`]),
+      ...r.failures.map((f) => [f.id, `Not saved: ${f.error}`]),
+    ]);
+    for (const s of document.querySelectorAll('#card-list .rating-select')) {
+      s.parentElement.querySelector('.rating-note').textContent = notes.get(Number(s.dataset.cardId)) || 'Not saved';
+    }
     loadDecks();
   } catch (e) {
     if (ankiReview?.id !== id) return;

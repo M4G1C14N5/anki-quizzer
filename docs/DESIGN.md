@@ -20,9 +20,9 @@ multiple choice is one question type in Quiz. Notes-to-Quiz is gone: it only wor
   looked untagged and tag grouping never worked. Tags come from `notesInfo`.
 - The HTML stripper removed anything in angle brackets, so `docker run <image>` was shown as
   `docker run `.
-- Ratings are saved with `setDueDate`, which moves the due date but is not a review: Anki's own
-  history does not record it (102 of 115 cards show 0 reviews). `answerCards` runs Anki's
-  real scheduler. Phase 2 switches to it.
+- Ratings were saved with `setDueDate`, which moves the due date but is not a review: Anki's own
+  history did not record it (102 of 115 cards show 0 reviews). `answerCards` runs Anki's
+  real scheduler, and is what we use now.
 - Quizzes wrote to Anki when they ended, without asking. Now see "Writing to Anki".
 - Questions were cached by the exact set of cards picked. The pick is random, so the cache almost
   never matched.
@@ -106,6 +106,13 @@ Ending a quiz stores its ratings as a **review** and shows them. Tom can change 
 (`POST /api/reviews/:id/confirm`) writes them, once. The normal Anki client refuses every action that is not
 a known read. Only `lib/anki-writer.js` changes Anki, and only the confirm routes for reviews and tutoring results
 use it. `test/no-unconfirmed-writes.test.js` fails if a quiz writes earlier.
+
+A confirmed rating is an `answerCards` call, so it is a real Anki review and Anki's scheduler sets the next date. Two
+things a throwaway Anki showed, and what we do about them (`test/real-anki.test.js`):
+
+- Anki counts an early review as a normal one: "good" on a card due in 10 days moved it to 22. So a pass on a card that is
+  not due yet starts as "Don't save". A miss is always proposed.
+- Answering a suspended card unsuspends it. So suspended cards are skipped, and the screen says so.
 
 ## Tutor: feasibility
 

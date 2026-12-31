@@ -40,6 +40,7 @@
     skills: [],
     result: null,
     cardsById: {},
+    earlyCards: [],
     applied: null,
 
     // Runtime UI state
@@ -604,6 +605,7 @@
     if (data.cardsById && typeof data.cardsById === 'object') {
       tutor.cardsById = { ...tutor.cardsById, ...data.cardsById };
     }
+    tutor.earlyCards = data.earlyCards || [];
 
     let gotTutorActivity = false;
     const incoming = Array.isArray(data.messages) ? data.messages : [];
@@ -1280,6 +1282,7 @@
 
     for (const c of cards) {
       const info = tutor.cardsById[String(c.cardId)] || {};
+      const early = Number(c.ease) > 1 && tutor.earlyCards.includes(Number(c.cardId));
       const li = document.createElement('li');
       li.className = 'tutor-review-item';
       li.dataset.cardId = String(c.cardId);
@@ -1290,11 +1293,12 @@
 
       li.innerHTML = `
         <label class="review-check">
-          <input type="checkbox" class="rating-include" checked aria-label="Include card ${escapeHtml(String(c.cardId))}">
+          <input type="checkbox" class="rating-include"${early ? '' : ' checked'} aria-label="Include card ${escapeHtml(String(c.cardId))}">
         </label>
         <div class="review-body">
           <div class="review-front">${escapeHtml(info.front || `Card #${c.cardId}`)}</div>
           ${c.reason ? `<div class="review-reason">Socrates: ${escapeHtml(c.reason)}</div>` : ''}
+          ${early ? '<div class="review-reason">Not due yet. Saving a pass now would push this card too far ahead.</div>' : ''}
           ${info.back ? `<details class="review-back-details"><summary>Preview answer</summary><div class="review-back tutor-markdown">${renderMarkdown(info.back)}</div></details>` : ''}
         </div>
         <div class="review-control">
@@ -1433,7 +1437,7 @@
         (applied.noteFailures ? applied.noteFailures.length : 0);
       statusBanner.className = failCount ? 'tutor-banner warn' : 'tutor-banner ok';
       const msgParts = [];
-      msgParts.push(`Rescheduled ${applied.scheduled || 0} card${applied.scheduled === 1 ? '' : 's'}`);
+      msgParts.push(`Reviewed ${applied.scheduled || 0} card${applied.scheduled === 1 ? '' : 's'}`);
       if (applied.addedCount) {
         msgParts.push(`added ${applied.addedCount} new card${applied.addedCount === 1 ? '' : 's'}`);
       }

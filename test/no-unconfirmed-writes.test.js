@@ -45,10 +45,10 @@ describe('no Anki write before Confirm', () => {
       const [first, second] = await Promise.all([1, 2].map(() => app.post(`/api/reviews/${review.id}/confirm`, { ratings })));
       assert.deepEqual([first.status, second.status].sort(), [200, 409]);
       assert.ok(fake.writes().length > 0);
-      const written = new Set(fake.writes().flatMap((w) => w.params.cards));
-      assert.deepEqual([...written].sort(), kept.map((r) => r.cardId).sort());
-      assert.ok(!written.has(dropped.cardId), 'a card Tom left out is not touched');
-      assert.equal(fake.writes().filter((w) => w.action === 'setDueDate').length, 1);
+      assert.ok(fake.writes().every((w) => w.action === 'answerCards'), 'only as real reviews');
+      const byId = (a, b) => a.cardId - b.cardId;
+      assert.deepEqual(fake.answered().sort(byId), kept.map((r) => ({ cardId: r.cardId, ease: 3 })).sort(byId));
+      assert.ok(!fake.answered().some((a) => a.cardId === dropped.cardId), 'a card Tom left out is not touched');
     });
   }
 
@@ -77,6 +77,30 @@ describe('no Anki write before Confirm', () => {
     const { status, body } = await app.post(`/api/reviews/${review.id}/confirm`, { ratings: review.ratings });
     assert.equal(status, 200);
     assert.equal(body.scheduled, 4);
+  });
+
+  it('holds back a pass on a card that is not due yet, but not a miss', async () => {
+    const git = fake.cards.filter((c) => c.deck === 'Git');
+    git.forEach((c, i) => { c.due = i === 0; });
+    Object.assign(git[3], { reps: 0, interval: 0 }); // a new card
+    const results = [['good', 0], ['good', 1], ['again', 2], ['easy', 3]].map(([rating, i]) => ({ id: git[i].id, rating }));
+    await app.post('/api/quiz', { deck: 'Git', count: 4, mode: 'recall' });
+    const { review } = (await app.post('/api/finish', { mode: 'recall', results })).body;
+    assert.deepEqual(review.ratings.map((r) => r.early), [false, true, false, false]);
+  });
+
+  it('leaves suspended and deleted cards alone, and says when the others come back', async () => {
+    const review = await PATHS.recall();
+    const [suspended, deleted, ok] = review.ratings.map((r) => r.cardId);
+    fake.cards.find((c) => c.id === suspended).suspended = true;
+    fake.cards = fake.cards.filter((c) => c.id !== deleted);
+    const ratings = [suspended, deleted, ok].map((cardId) => ({ cardId, rating: 'good' }));
+    const { body } = await app.post(`/api/reviews/${review.id}/confirm`, { ratings });
+    assert.equal(body.scheduled, 1);
+    assert.deepEqual(body.next, [{ cardId: ok, days: 3 }]);
+    assert.match(body.failures.find((f) => f.id === suspended).error, /suspended/);
+    assert.match(body.failures.find((f) => f.id === deleted).error, /no longer in Anki/);
+    assert.deepEqual(fake.answered(), [{ cardId: ok, ease: 3 }]);
   });
 
   it('the normal Anki client can not write', async () => {

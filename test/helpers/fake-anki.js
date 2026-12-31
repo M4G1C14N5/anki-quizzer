@@ -54,13 +54,21 @@ async function startFakeAnki(cards = sampleCards()) {
       case 'cardsInfo': return p.cards.map((id) => {
         const c = fake.cards.find((x) => x.id === id);
         return c ? {
-          cardId: c.id, note: c.note, deckName: c.deck, interval: c.interval ?? 1, factor: 2500, reps: 0, lapses: 0,
+          cardId: c.id, note: c.note, deckName: c.deck, interval: c.interval ?? 1, factor: 2500, reps: c.reps ?? 1, lapses: 0,
+          queue: c.suspended ? -1 : 2,
           fields: { Front: { value: c.front, order: 0 }, Back: { value: c.back, order: 1 } },
         } : {};
       });
       case 'notesInfo': return p.notes.map((id) => {
         const c = fake.cards.find((x) => x.note === id);
         return c ? { noteId: c.note, tags: c.tags } : {};
+      });
+      // Like the real one: a missing card gives false, and answering unsuspends a card.
+      case 'answerCards': return p.answers.map(({ cardId, ease }) => {
+        const c = fake.cards.find((x) => x.id === cardId);
+        if (!c) return false;
+        Object.assign(c, { due: false, suspended: false, reps: (c.reps ?? 1) + 1, interval: ease === 1 ? 1 : (c.interval ?? 1) * ease });
+        return true;
       });
       default: return null;
     }
@@ -79,6 +87,7 @@ async function startFakeAnki(cards = sampleCards()) {
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   fake.url = `http://127.0.0.1:${server.address().port}`;
   fake.writes = () => fake.calls.filter((c) => !READ_ACTIONS.has(c.action));
+  fake.answered = () => fake.calls.filter((c) => c.action === 'answerCards').flatMap((c) => c.params.answers);
   fake.close = () => new Promise((r) => { server.closeAllConnections(); server.close(r); });
   return fake;
 }

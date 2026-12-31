@@ -106,18 +106,11 @@ POST /api/finish
 
 For MC mode, replace `rating` with `"correct": true|false`. The server maps correct→good, incorrect→again for scheduling.
 
-## Scheduling (AnkiConnect)
+### Saving to Anki
 
-| Rating    | Effect                          |
-|-----------|---------------------------------|
-| Again     | Due immediately, ease −50       |
-| Hard      | Due immediately, ease −50       |
-| Good      | +1 day, no ease change          |
-| Easy      | +4 days, ease +100              |
-| MC correct | Same as Good                   |
-| MC wrong  | Same as Again                   |
-
-Uses `setDueDate` + `setEaseFactors` (absolute, in 1000ths).
+After Tom confirms, each rating is one `answerCards` call: again 1, hard 2, good 3, easy 4 (a wrong quiz answer is
+again, a right one good). Anki logs the review and picks the next date. Cards that are not due yet are held back
+unless they were missed, and suspended cards are left alone.
 
 ## Customization
 

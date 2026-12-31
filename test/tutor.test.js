@@ -7,6 +7,8 @@ const path = require('node:path');
 
 const tutorLib = require('../lib/tutor');
 
+const WRITES = ['answerCards', 'setDueDate', 'setEaseFactors', 'addNote'];
+
 describe('lib/tutor pure helpers', () => {
   it('builds Anki queries for deck, tag, and deck+tag', () => {
     assert.deepEqual(tutorLib.buildCardQuery({ deck: 'UFW', tag: '' }), {
@@ -161,9 +163,8 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
               },
             }));
             break;
-          case 'setDueDate':
-          case 'setEaseFactors':
-            result = true;
+          case 'answerCards':
+            result = parsed.params.answers.map(() => true);
             break;
           case 'addNote':
             result = 999001;
@@ -277,7 +278,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     });
     assert.equal(fRes.status, 200);
     const fData = await fRes.json();
-    assert.deepEqual(fData.review.ratings, [{ cardId: 101, rating: 'good' }, { cardId: 102, rating: 'easy' }]);
+    assert.deepEqual(fData.review.ratings.map((r) => [r.cardId, r.rating]), [[101, 'good'], [102, 'easy']]);
   });
 
   it('never writes to Anki during tutor start, chat, completion, or skip — only on explicit apply', async () => {
@@ -330,9 +331,10 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     assert.equal(pollData.session.state, 'completed');
     assert.equal(pollData.result.outcome, 'target_reached');
     assert.equal(pollData.cardsById['101'].front, 'Front of 101');
+    assert.ok(Array.isArray(pollData.earlyCards));
 
     // CRITICAL INVARIANT: ZERO Anki write actions happened up to completion!
-    const writeActionsBeforeConfirm = ankiCalls.filter((c) => ['setDueDate', 'setEaseFactors', 'addNote'].includes(c.action));
+    const writeActionsBeforeConfirm = ankiCalls.filter((c) => WRITES.includes(c.action));
     assert.equal(writeActionsBeforeConfirm.length, 0, 'No Anki writes may occur before explicit confirmation');
 
     // 4. Explicit confirm -> applies ratings + adds new card
@@ -356,8 +358,8 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     assert.equal(applyData.applied.scheduled, 1);
     assert.equal(applyData.applied.addedCount, 1);
 
-    const writeActionsAfterConfirm = ankiCalls.filter((c) => ['setDueDate', 'setEaseFactors', 'addNote'].includes(c.action));
-    assert.ok(writeActionsAfterConfirm.some((c) => c.action === 'setDueDate'));
+    const writeActionsAfterConfirm = ankiCalls.filter((c) => WRITES.includes(c.action));
+    assert.ok(writeActionsAfterConfirm.some((c) => c.action === 'answerCards' && c.params.answers[0].ease === 3));
     assert.ok(writeActionsAfterConfirm.some((c) => c.action === 'addNote'));
 
     // 5. Repeat apply is rejected with 409 (prevents accidental double writes)
@@ -394,7 +396,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
       body: JSON.stringify({ deckName: 'UFW', skills: [{ name: 'UFW basics', level: 3 }] }),
     });
     assert.equal(skipRes.status, 200);
-    const writeActions = ankiCalls.filter((c) => ['setDueDate', 'setEaseFactors', 'addNote'].includes(c.action));
+    const writeActions = ankiCalls.filter((c) => WRITES.includes(c.action));
     assert.equal(writeActions.length, 0);
   });
 });

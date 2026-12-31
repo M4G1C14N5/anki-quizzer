@@ -2701,6 +2701,9 @@ kbd {
   font-size: 1rem;
 }
 
+.card-list .rating-note { grid-column: 2; margin: 0; font-size: 0.85rem; color: var(--text-secondary); }
+.card-list .rating-note:empty { display: none; }
+
 /* Ratings waiting for confirmation */
 .anki-review {
   grid-column: 1 / -1;
