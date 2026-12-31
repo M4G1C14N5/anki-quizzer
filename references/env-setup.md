@@ -67,20 +67,3 @@ When in MC mode, the quizzer generates wrong answers by pulling from the **backs
 - The more cards in the deck, the better the MC experience
 
 For best MC results, decks should have at least 20+ cards.
-
----
-
-## LLM Environment Variables (v2)
-
-Only for **session mode** (notes-to-quiz) and the optional `POST /api/questions/enrich`. Uses an OpenAI-compatible chat-completions endpoint.
-
-| Var               | Required for        | Default                       |
-|-------------------|---------------------|-------------------------------|
-| `LLM_API_KEY`     | session, enrich     | none (both are off)           |
-| `LLM_BASE_URL`    | both modes          | `https://api.minimax.io/v1` |
-| `LLM_MODEL`       | both modes          | `MiniMax-M3`                 |
-| `LLM_TIMEOUT_MS`  | both modes          | `30000`                       |
-
-**Reasoning-model note:** if `LLM_MODEL` is a reasoning model (e.g. MiniMax-M3), bump `LLM_TIMEOUT_MS` to `90000`.
-
-See `references/session-mode.md` for session-mode behavior.

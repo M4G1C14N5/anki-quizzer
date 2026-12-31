@@ -12,8 +12,7 @@ Deploy anywhere with Docker.
 
 - **Four study modes**
   - **Recall** — see front → reveal back → rate Again / Hard / Good / Easy
-  - **Multiple Choice** — from the question bank, which is made from the cards; no LLM needed
-  - **Notes (Session)** — generate a fresh quiz from pasted goal + notes, no deck required (see [session-mode.md](references/session-mode.md))
+  - **Multiple Choice** — from the question bank, which is made from the cards
   - **Socratic Tutor** — live 1-on-1 Socratic tutoring through Mission Control's `socrates` agent with a live skill map, skill command buttons, and explicit confirmation before applying Anki ratings or adding new cards
 - **Automatic Anki scheduling** — quiz results reschedule cards via AnkiConnect (`setDueDate` + ease adjustment)
 - **Deck picker** — fetches live deck list from Anki
@@ -36,7 +35,7 @@ Deploy anywhere with Docker.
 git clone https://github.com/M4G1C14N5/anki-quizzer.git
 cd anki-quizzer
 cp .env.template .env
-# Edit .env — set ANKI_URL (LLM_* is optional)
+# Edit .env — set ANKI_URL
 
 npm install
 node server.js
@@ -59,14 +58,14 @@ docker run -d -p 4318:4318 \
 ### Coolify (recommended for self-hosted)
 
 1. Point Coolify at `https://github.com/M4G1C14N5/anki-quizzer`
-2. Set env vars: `PORT=4318`, `ANKI_URL=http://<anki-host>:8764`, plus `LLM_*` if using LLM modes
+2. Set env vars: `PORT=4318`, `ANKI_URL=http://<anki-host>:8764`
 3. Deploy — the Dockerfile handles the rest
 
 ---
 
 ## Environment Variables
 
-See [`references/env-setup.md`](references/env-setup.md) for full setup (network topologies, LLM vars, troubleshooting).
+See [`references/env-setup.md`](references/env-setup.md) for full setup (network topologies, troubleshooting).
 
 Quick reference:
 
@@ -75,10 +74,6 @@ Quick reference:
 | `PORT`     | yes      | HTTP port (default `4318`)               |
 | `ANKI_URL` | yes      | AnkiConnect endpoint                     |
 | `DATA_DIR`  | no       | History storage (default `./data`)       |
-| `LLM_API_KEY` | for notes-to-quiz | OpenAI-compatible API key      |
-| `LLM_BASE_URL` | optional            | Default `https://api.minimax.io/v1`     |
-| `LLM_MODEL` | optional | Default `MiniMax-M3`                     |
-| `LLM_TIMEOUT_MS` | optional         | Default `30000` (use `90000` for reasoning models) |
 | `ANKI_TIMEOUT_MS` | optional        | Default `8000`; how long to wait for AnkiConnect before a clear 503 |
 | `MC_API_URL` | for Socratic Tutor | Mission Control API base URL (server-side proxy only) |
 | `MC_TUTOR_SECRET` | for Socratic Tutor | Bearer token for Mission Control `/api/tutor/*` |
@@ -110,10 +105,8 @@ Quick reference:
 | POST   | `/api/quizzes/:id/questions/:position/answer` | `{choice}`, or for short answers `{text}` then `{correct}` |
 | POST   | `/api/quizzes/:id/finish`     | Score, weakest topics, the ratings to confirm (not written) |
 | GET    | `/api/questions/stats`        | What is in the question bank                               |
-| POST   | `/api/questions/enrich`       | Optional: `{limit}` LLM questions that connect two decks   |
 | POST   | `/api/finish`          | Save a finished quiz; returns the ratings to confirm |
 | POST   | `/api/reviews/:id/confirm` | The Confirm button: writes the ratings to Anki |
-| POST   | `/api/session-quiz`    | Generate MC quiz from session summary + memory — see [session-mode.md](references/session-mode.md) |
 | GET    | `/api/last-results`    | Last quiz summary                          |
 | GET    | `/api/history`         | Full quiz history (JSONL)                  |
 
@@ -176,10 +169,8 @@ anki-quizzer/
 │   ├── db.js              # SQLite and migrations
 │   ├── cards.js           # Card copy, sync, links between cards
 │   ├── quizzes.js         # Choosing questions, answering, scoring
-│   ├── questions/         # Card kinds, generator, bank, command check, LLM extras
+│   ├── questions/         # Card kinds, generator, bank, command check
 │   ├── text.js            # Card HTML to text
-│   ├── llm.js             # OpenAI-compatible LLM client (timeout, retry, strip thinking blocks)
-│   └── prompts.js         # Prompt for notes-to-quiz
 ├── routes/quizzes.js      # Quiz and question bank routes
 ├── docs/                  # Design and decisions
 ├── public/
@@ -187,8 +178,7 @@ anki-quizzer/
 │   ├── styles.css         # Dark theme
 │   └── app.js             # Frontend logic
 ├── references/
-│   ├── env-setup.md       # ANKI_URL topologies + LLM env vars
-│   ├── session-mode.md    # POST /api/session-quiz deep dive
+│   ├── env-setup.md       # ANKI_URL topologies
 ├── Dockerfile             # Production container
 ├── .env.template          # Env var template
 └── README.md              # This file
@@ -201,5 +191,3 @@ anki-quizzer/
 1. **Cross-network AnkiConnect** — if Anki and the quizzer are on different Docker networks, use the Anki container's host-published port (e.g. `http://192.168.1.x:8764`) instead of the container hostname. See [env-setup.md](references/env-setup.md).
 2. **Sub-minute scheduling** — AnkiConnect only supports day-granularity for `setDueDate`. "Again" and "Hard" use `days: "0"` which marks cards due immediately.
 3. **Cloudflare SSL** — if self-hosting behind Cloudflare, set SSL/TLS mode to "Full" or add an origin SSL certificate for the subdomain.
-4. **Reasoning-model latency** — notes-to-quiz on a reasoning model (MiniMax-M3) takes ~30–45s. Default `LLM_TIMEOUT_MS=30000` is too tight; bump to `90000`.
-5. **Reasoning-model JSON parsing** — reasoning models emit `<think>...</think>` blocks even with `response_format=json_object`. `lib/llm.js` strips them before parsing; if you swap providers and this regresses, check that strip first.

@@ -37,10 +37,6 @@
         <span class="pill-indicator" aria-hidden="true"></span>
         <span>New Quiz</span>
       </button>
-      <button type="button" class="nav-pill" data-nav="notes">
-        <span class="pill-indicator" aria-hidden="true"></span>
-        <span>Notes-to-Quiz</span>
-      </button>
       <button type="button" class="nav-pill" data-nav="history">
         <span class="pill-indicator" aria-hidden="true"></span>
         <span>History</span>
@@ -83,16 +79,15 @@
 <!-- Mobile Navigation Drawer -->
 <div id="mobile-nav-drawer" class="mobile-nav-drawer hidden" role="dialog" aria-label="Navigation menu">
   <button type="button" class="mobile-nav-item active" data-nav="setup">New Quiz</button>
-  <button type="button" class="mobile-nav-item" data-nav="notes">Notes-to-Quiz</button>
   <button type="button" class="mobile-nav-item" data-nav="history">History</button>
 </div>
 
-<!-- Loading overlay (covers whole page during LLM generation) -->
+<!-- Loading overlay  -->
 <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
   <div class="loading-card">
     <div class="spinner" aria-hidden="true"></div>
     <div class="loading-message" id="loading-message">Loading...</div>
-    <div class="loading-sub muted small" id="loading-sub">This can take up to a minute on a cold cache.</div>
+    <div class="loading-sub muted small" id="loading-sub"></div>
   </div>
 </div>
 
@@ -165,24 +160,6 @@
             </span>
           </label>
 
-          <label class="session-option">
-            <input type="radio" name="session-type" value="cluster">
-            <span class="mode-tile">
-              <span class="mode-icon" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                  <polyline points="14 2 14 8 20 8"></polyline>
-                  <line x1="9" y1="13" x2="15" y2="13"></line>
-                  <line x1="9" y1="17" x2="13" y2="17"></line>
-                </svg>
-              </span>
-              <span class="mode-tile-text">
-                <strong>Notes-to-Quiz</strong>
-                <span class="mode-tile-desc">AI Concept Drill · Paste study material or notes</span>
-              </span>
-            </span>
-          </label>
-
           <label class="session-option session-option-wide">
             <input type="radio" name="session-type" value="tutor">
             <span class="mode-tile mode-tile-wide">
@@ -236,22 +213,6 @@
 
           <div class="config-cta" id="quiz-start-actions">
             <button type="button" id="start-btn" class="btn-primary w-full" disabled>Launch Flash Cards &rarr;</button>
-          </div>
-        </div>
-
-        <!-- Notes-to-Quiz Launch Box on Home -->
-        <div id="cluster-options" class="config-box hidden">
-          <div class="param-group">
-            <label for="home-session-goal" class="field-eyebrow">LEARNING GOAL</label>
-            <textarea id="home-session-goal" rows="2" placeholder="e.g. Docker networking: bridge, host, overlay networks, DNS resolution..."></textarea>
-          </div>
-          <div class="param-group">
-            <label for="home-session-notes" class="field-eyebrow">STUDY NOTES</label>
-            <textarea id="home-session-notes" rows="5" placeholder="Paste lecture notes, excerpts, or study material here..."></textarea>
-          </div>
-          <div class="config-cta config-cta-split">
-            <button type="button" id="home-notes-generate-btn" class="btn-primary w-full">Generate Concept Quiz &rarr;</button>
-            <button type="button" id="home-notes-open-btn" class="btn-secondary">Open Notes Studio</button>
           </div>
         </div>
 
@@ -534,106 +495,6 @@
           </div>
           <div id="fc-breakdown-bars" class="breakdown-bars"></div>
           <div class="pace-footer muted small" id="fc-pace-line">Answer cards to see session pace.</div>
-        </div>
-      </aside>
-    </div>
-  </section>
-
-  <!-- 3. NOTES-TO-QUIZ STUDIO SCREEN -->
-  <section id="notes-quiz" class="screen" aria-label="Notes to Quiz">
-    <div class="notes-quiz-grid">
-      <!-- Left Column: Study Material & Generator -->
-      <aside class="panel notes-left">
-        <div class="param-group">
-          <label for="session-goal" class="panel-title">1. LEARNING GOAL</label>
-          <span class="muted small field-sub">What do you want to master?</span>
-          <textarea id="session-goal" rows="3" placeholder="Docker networking: bridge, host, overlay networks, DNS resolution, container communication"></textarea>
-        </div>
-
-        <div class="param-group">
-          <label for="session-notes" class="panel-title">2. STUDY MATERIAL (NOTES)</label>
-          <div class="source-tabs" role="tablist" aria-label="Study material input type">
-            <button type="button" class="source-tab active" role="tab" aria-selected="true">Paste Text</button>
-            <button type="button" class="source-tab disabled-tab" role="tab" aria-selected="false" disabled title="Upload Slides/PDF (not available yet)">Slides/PDF</button>
-            <button type="button" class="source-tab disabled-tab" role="tab" aria-selected="false" disabled title="Transcripts (not available yet)">Transcripts</button>
-          </div>
-          <span class="muted small field-sub">Paste text below (Slides/PDF &amp; Transcripts coming soon)</span>
-          <textarea id="session-notes" rows="9" placeholder="Paste your lecture notes, docs, or study summary here..."></textarea>
-          <div class="notes-meta-line muted small" id="notes-word-count">0 words</div>
-        </div>
-
-        <div class="param-group">
-          <span class="panel-title">AI GENERATOR</span>
-          <div class="generator-status-box" id="notes-llm-status">Checking LLM configuration...</div>
-        </div>
-
-        <button type="button" id="notes-generate-btn" class="btn-primary w-full">Generate Concept Quiz</button>
-      </aside>
-
-      <!-- Center Column: Active Concept Drill -->
-      <div class="panel notes-center">
-        <div id="notes-empty-state" class="notes-empty-state">
-          <div class="empty-icon" aria-hidden="true">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-              <line x1="9" y1="13" x2="15" y2="13"></line>
-              <line x1="9" y1="17" x2="13" y2="17"></line>
-            </svg>
-          </div>
-          <h3>Ready for a Concept Drill</h3>
-          <p class="muted">Enter a learning goal and paste your study notes on the left. Quizzer extracts core concepts and generates multiple-choice questions with explanations.</p>
-        </div>
-
-        <div id="notes-active-drill" class="hidden">
-          <div class="notes-drill-top">
-            <div class="panel-title" id="notes-q-meta">ACTIVE DRILL · QUESTION 1 OF 1</div>
-            <button type="button" id="notes-end-btn" class="btn-secondary btn-sm">End Drill</button>
-          </div>
-
-          <div class="concept-stepper" id="notes-concept-stepper" aria-label="Concept progress"></div>
-
-          <div class="notes-question-box">
-            <div class="concept-eyebrow" id="notes-concept-title">CONCEPT</div>
-            <h3 class="notes-question-text" id="notes-question-text"></h3>
-            <details class="concept-bg-details hidden" id="notes-bg-details">
-              <summary>Concept background &amp; intuition</summary>
-              <div class="concept-bg-body" id="notes-bg-body"></div>
-            </details>
-          </div>
-
-          <div class="mc-options" id="notes-mc-options"></div>
-          <div class="mc-feedback hidden" id="notes-mc-feedback"></div>
-          <div class="mc-explanations hidden" id="notes-mc-explanations"></div>
-
-          <div class="actions hidden" id="notes-next-actions">
-            <button type="button" id="notes-next-btn" class="btn-primary">Next Question &rarr;</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Right Column: AI Concept Coverage -->
-      <aside class="panel notes-right">
-        <div class="panel-head">
-          <h2 class="panel-title">CONCEPT COVERAGE</h2>
-        </div>
-
-        <div class="semi-gauge-wrap">
-          <svg viewBox="0 0 180 104" class="semi-gauge-svg" aria-hidden="true">
-            <path class="semi-track" d="M 20 92 A 70 70 0 0 1 160 92" fill="none"></path>
-            <path class="semi-fill" id="notes-coverage-arc" d="M 20 92 A 70 70 0 0 1 160 92" fill="none" stroke-dasharray="219.9" stroke-dashoffset="219.9"></path>
-          </svg>
-          <div class="semi-gauge-center">
-            <strong class="semi-gauge-pct" id="notes-coverage-pct">0%</strong>
-            <span class="muted small" id="notes-coverage-sub">Not started</span>
-          </div>
-        </div>
-
-        <div class="concepts-list-wrap">
-          <h3 class="dash-heading">Extracted Core Concepts</h3>
-          <div id="notes-concepts-list" class="extracted-concepts-list">
-            <div class="dash-empty muted small">Concepts will appear here after generation.</div>
-          </div>
         </div>
       </aside>
     </div>
