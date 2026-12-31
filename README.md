@@ -102,6 +102,9 @@ Quick reference:
 | POST   | `/api/tutor/:taskId/messages` | Post a student answer or skill command |
 | POST   | `/api/tutor/:taskId/apply` | Apply student-confirmed Anki ratings & new cards |
 | POST   | `/api/tutor/:taskId/skip`  | Record skipped Anki updates without writing to Anki |
+| GET    | `/api/cards?deck=&tag=`       | Cards from the local copy, with tags                       |
+| GET    | `/api/cards/:id`              | One card and the cards linked to it by shared tags         |
+| GET    | `/api/topics?deck=`           | Tags, the decks they connect, and how specific they are    |
 | POST   | `/api/quiz`            | Start a quiz → returns N cards             |
 | POST   | `/api/finish`          | Submit answers, reschedule in Anki         |
 | POST   | `/api/session-quiz`    | Generate MC quiz from session summary + memory — see [session-mode.md](references/session-mode.md) |
@@ -164,6 +167,10 @@ See [llm-cluster-mc.md](references/llm-cluster-mc.md) for how `mode: "mc"` works
 anki-quizzer/
 ├── server.js              # Express API server
 ├── lib/
+│   ├── anki.js            # AnkiConnect client
+│   ├── db.js              # SQLite and migrations
+│   ├── cards.js           # Card copy, sync, links between cards
+│   ├── text.js            # Card HTML to text
 │   ├── llm.js             # OpenAI-compatible LLM client (timeout, retry, strip thinking blocks)
 │   ├── cluster-cache.js   # On-disk cluster cache (sha256-keyed)
 │   └── prompts.js         # SESSION_PROMPT + CLUSTER_PROMPT templates

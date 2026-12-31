@@ -1,4 +1,4 @@
-// Anki Quizzer — Node.js 22 + Express 4 server.
+// Anki Quizzer — Node.js 24 + Express 4 server.
 //
 // Proxies AnkiConnect requests from the browser to avoid CORS / API key leakage,
 // persists quiz results + last-results.json, and (in v2) drives two LLM-backed
@@ -12,6 +12,9 @@
 //   GET  /api/health              -> { ok, ankiUrl, ankiReachable, ankiVersion }
 //   GET  /api/health/full         -> same, with actual AnkiConnect probe
 //   GET  /api/decks               -> { decks: [...] }
+//   GET  /api/cards?deck=&tag=    -> cards from the local copy, with tags
+//   GET  /api/cards/:id           -> { card, links } (links = cards sharing tags)
+//   GET  /api/topics?deck=        -> tags, the decks they connect and their weight
 //   POST /api/quiz {deck, count, mode}
 //        mode: "recall" (default) -> cards: [{id, front, back, tags, interval, ease}]
 //        mode: "mc"      -> cards: [{id, ..., options:[{label, text, isCorrect, explanation}]}]
@@ -35,7 +38,6 @@
 //   GET  /                        -> static public/index.html
 
 const express = require('express');
-const net = require('net');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -44,6 +46,10 @@ const { callLLM } = require('./lib/llm');
 const { fillSessionPrompt, fillClusterPrompt } = require('./lib/prompts');
 const clusterCache = require('./lib/cluster-cache');
 const tutorLib = require('./lib/tutor');
+const { createAnki } = require('./lib/anki');
+const cardStore = require('./lib/cards');
+const { openDb } = require('./lib/db');
+const { stripHtml } = require('./lib/text');
 
 const PORT = parseInt(process.env.PORT || '4318', 10);
 const ANKI_URL = process.env.ANKI_URL || 'http://anki-desktop:8765';
@@ -52,11 +58,8 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const LAST_RESULTS = path.join(DATA_DIR, 'last-results.json');
 const HISTORY = path.join(DATA_DIR, 'history.jsonl');
 
-// Node gives up on a connect after 250ms by default when the host has several addresses.
-// A connection dropped by AnkiConnect's small backlog is only retried after 1s.
-net.setDefaultAutoSelectFamilyAttemptTimeout(3000);
-
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const db = openDb(path.join(DATA_DIR, 'quizzer.db'));
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -64,46 +67,9 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // --- AnkiConnect helpers -----------------------------------------------
 
-// AnkiConnect did not answer at all (as opposed to answering with an error).
-function ankiUnreachable(message, cause) {
-  const e = new Error(message, { cause });
-  e.code = 'ANKI_UNREACHABLE';
-  return e;
-}
+const anki = createAnki({ url: ANKI_URL, timeoutMs: ANKI_TIMEOUT_MS });
 
-async function anki(action, params = {}, { useHebSchedule = false } = {}) {
-  const body = {
-    action,
-    version: 6,
-    params,
-    ...(useHebSchedule ? { useHebSchedule: true } : {}),
-  };
-  let data;
-  try {
-    const res = await fetch(ANKI_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(ANKI_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      throw new Error(`AnkiConnect HTTP ${res.status} for action=${action}`);
-    }
-    data = await res.json();
-  } catch (e) {
-    if (e.name === 'TimeoutError') {
-      throw ankiUnreachable(`Anki is not responding (no answer in ${ANKI_TIMEOUT_MS / 1000}s). Check that Anki is running.`, e);
-    }
-    if (e.message === 'fetch failed') {
-      throw ankiUnreachable("Can't reach Anki. Check that Anki is running.", e);
-    }
-    throw e;
-  }
-  if (data.error) {
-    throw new Error(`AnkiConnect error [${action}]: ${data.error}`);
-  }
-  return data.result;
-}
+const cardSync = cardStore.createSync({ db, anki });
 
 async function ankiOk() {
   try {
@@ -112,24 +78,6 @@ async function ankiOk() {
   } catch (e) {
     return { ok: false, error: e.message };
   }
-}
-
-// --- HTML stripper -----------------------------------------------------
-
-function stripHtml(s) {
-  if (!s) return '';
-  return String(s)
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
-    .replace(/<\/div>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
 }
 
 // --- Scheduling policy -------------------------------------------------
@@ -497,6 +445,36 @@ app.get('/api/tags', async (req, res, next) => {
     }
     const tags = Array.from(tagSet).sort((a, b) => a.localeCompare(b));
     res.json({ deck, tags });
+  } catch (e) { next(e); }
+});
+
+// --- Cards and their links (local copy, see lib/cards.js) ---------------
+
+const queryText = (v) => (typeof v === 'string' && v.trim() && v.trim() !== 'All' ? v.trim() : null);
+
+app.get('/api/cards', async (req, res, next) => {
+  try {
+    const sync = await cardSync.ensureFresh();
+    const cards = cardStore.listCards(db, { deck: queryText(req.query.deck), tag: queryText(req.query.tag) });
+    res.json({ count: cards.length, cards, stale: sync.stale });
+  } catch (e) { next(e); }
+});
+
+// One card with the cards it is linked to through shared tags, other decks included.
+app.get('/api/cards/:id', async (req, res, next) => {
+  try {
+    const sync = await cardSync.ensureFresh();
+    const card = cardStore.getCard(db, Number(req.params.id) || 0);
+    if (!card) return res.status(404).json({ error: 'No such card.' });
+    res.json({ card, links: cardStore.linkedCards(db, card.id), stale: sync.stale });
+  } catch (e) { next(e); }
+});
+
+// Tags with the decks they connect.
+app.get('/api/topics', async (req, res, next) => {
+  try {
+    const sync = await cardSync.ensureFresh();
+    res.json({ topics: cardStore.listTags(db, { deck: queryText(req.query.deck) }), stale: sync.stale });
   } catch (e) { next(e); }
 });
 
@@ -1303,4 +1281,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app };
+module.exports = { app, db };
