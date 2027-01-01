@@ -13,7 +13,7 @@ Deploy anywhere with Docker.
 - **Cards** — browse a deck or topic, see which cards in other decks each one is linked to, and study from memory: show the back, then rate again / hard / good / easy. Due cards come first
 - **Quiz** — multiple choice, true or false, and short answers you check yourself, made from your cards and stored for reuse. A quiz can cover a deck, a topic, or everything, and mixes in linked cards from other decks
 - **Questions by Socrates** — ask for new or harder questions about a deck or topic, or have your own notes turned into a quiz. They are marked, show what they were made from, and can be removed. Needs Mission Control; everything else works without AI
-- **Tutor** — live Socratic tutoring through Mission Control's `socrates` agent, as a chat with a skill map, on your due cards first. History keeps the conversation
+- **Tutor** — live Socratic tutoring through Mission Control's `socrates` agent, as a chat with a skill map, on your due cards first. Socrates also gets the quiz questions you got wrong and linked cards from other decks. History keeps the conversation
 - **Real Anki reviews** — after you confirm, each rating is saved like an answer in Anki itself, and Anki picks the next date
 - **Deck picker** — fetches live deck list from Anki
 - **History** — every session, with its questions and your answers

@@ -40,6 +40,7 @@ const { quizRoutes } = require('./routes/quizzes');
 const { socratesRoutes } = require('./routes/socrates');
 const history = require('./lib/history');
 const { copyTo, startBackups } = require('./lib/backup');
+const { missedQuestions, relatedCards, withBackground } = require('./lib/tutor-background');
 const { stripHtml } = require('./lib/text');
 
 const PORT = parseInt(process.env.PORT || '4318', 10);
@@ -208,7 +209,10 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
 
     const mcRes = await tutorLib.mcRequest(cfg, '/api/tutor/sessions', {
       method: 'POST',
-      body: { deck: q.label, target, harness, skills: savedSkills, cards: fitted.cards },
+      body: withBackground({ deck: q.label, target, harness, skills: savedSkills, cards: fitted.cards }, {
+        missed: missedQuestions(db, fitted.cards.map((c) => c.id)),
+        related: relatedCards(db, fitted.cards),
+      }, tutorLib.MAX_CONTEXT_CHARS),
       timeoutMs: 15_000,
     });
 
@@ -595,10 +599,10 @@ app.use((err, _req, res, _next) => {
 
 if (require.main === module) {
   startBackups(db, path.join(DATA_DIR, 'backups'));
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     const tutorCfg = tutorLib.getTutorConfig();
     console.log(
-      `[anki-quizzer] listening on :${PORT}, ANKI_URL=${ANKI_URL}` +
+      `[anki-quizzer] listening on :${server.address().port}, ANKI_URL=${ANKI_URL}` +
       (tutorCfg.configured ? ` TUTOR=ON(${tutorCfg.apiUrl})` : ' TUTOR=OFF'),
     );
   });

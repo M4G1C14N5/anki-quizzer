@@ -249,7 +249,7 @@ details.more:not(.feedback details) { margin-top: 1.5rem; }
 #tutor { padding-block: 0; }
 #tutor.active { display: flex; flex-direction: column; min-height: calc(100vh - var(--top)); min-height: calc(100dvh - var(--top)); }
 .chat-top { position: sticky; top: var(--top); z-index: 5; padding: 0.5rem 0 0.6rem; background: var(--board); }
-.chat-top .more { margin: 0; }
+.chat-top details.more:not(.feedback details) { margin: 0; }
 .chat-top .skills { max-height: 45vh; overflow-y: auto; margin: 0.6rem 0; }
 #tutor-active-workspace, #tutor-chat-panel { flex: 1; display: flex; flex-direction: column; }
 #tutor-startup-panel, #tutor-result-panel { padding: clamp(1.25rem, 4vw, 2.5rem) 0 4rem; }

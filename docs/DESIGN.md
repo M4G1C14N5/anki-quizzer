@@ -143,9 +143,11 @@ things a throwaway Anki showed, and what we do about them (`test/real-anki.test.
 ## Tutor: feasibility
 
 Feasible as it is. Mission Control's `/api/tutor/*` and the `socrates` agent already run the skill
-(diagnostic, 0-5 skill map, strict levels), and results are confirmed before anything is written to Anki. The
-tutoring contract stays unchanged. Limits: 5 sessions a day, one at a time, up to a minute to start. Phase 3 improves what
-we send: the cards of a topic together with linked cards from other decks, and those answered wrong in quizzes.
+(diagnostic, 0-5 skill map, strict levels), and results are confirmed before anything is written to Anki. Limits: 5 sessions a day, one at a time, up to a minute to start.
+
+What a session gets (`lib/tutor-background.js`): the cards, due ones first; for each card up to two quiz questions whose
+latest answer in the last 30 days was wrong, with the answer given; and up to 8 cards from other decks with the
+strongest tag links, as background that can't be rated. If it gets too long, the background goes before any card does.
 
 ## Tests
 
@@ -160,4 +162,4 @@ we send: the cards of a topic together with linked cards from other decks, and t
 1. This document, data layer, question bank, quiz API.
 2. Every Anki write behind a confirmation; MiniMax removed; ratings recorded as real reviews; new UI for Cards and
    Quiz on one page; questions from Socrates, from cards and from notes.
-3. Tutor context from the graph, history in SQLite, backup of `/data`, removal of old code.
+3. Tutor background from the graph and the quizzes, history in SQLite, backups, removal of old code.
