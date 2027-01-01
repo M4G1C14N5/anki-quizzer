@@ -23,7 +23,7 @@
     const row = h('details', { className: 'row' },
       h('summary', {},
         h('span', { className: 'row-main' }, card.front || '(empty)'),
-        h('span', { className: 'row-side' }, deckLabel(card.deck), card.due ? h('span', { className: 'due' }, 'due') : null)),
+        h('span', { className: 'row-side' }, deckLabel(card.deck), card.due ? h('span', { className: 'due' }, 'due') : card.isNew ? h('span', { className: 'due fresh' }, 'new') : null)),
       h('div', { className: 'row-body' },
         h('p', { className: 'card-back' }, card.back || '(empty)'),
         card.tags.length ? h('div', { className: 'topics' }, ...card.tags.map((t) => topicButton(t, () => {

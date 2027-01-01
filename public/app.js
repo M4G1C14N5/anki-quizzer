@@ -216,9 +216,10 @@ function renderCardScope(linked) {
 
   const cards = cardsInScope();
   const due = cards.filter((c) => c.due).length;
+  const fresh = cards.filter((c) => c.isNew).length;
   const elsewhere = deck === 'All' ? [] : [...linked].filter((d) => !inDeck({ deck: d }, deck));
   $('scope-line').textContent = `${plural(cards.length, 'card')}${topic ? ` about ${topic}` : ''}${deck === 'All' ? '' : ` in ${deckLabel(deck)}`}, `
-    + `${due ? `${due} due` : 'none due'}.${elsewhere.length ? ` This topic is also in ${elsewhere.map(deckLabel).join(' and ')}.` : ''}`;
+    + `${due ? `${due} due` : 'none due'}${fresh ? `, ${fresh} new` : ''}.${elsewhere.length ? ` This topic is also in ${elsewhere.map(deckLabel).join(' and ')}.` : ''}`;
 }
 
 function topicButton(tag, onClick) {
@@ -228,15 +229,36 @@ function topicButton(tag, onClick) {
 // --- How to study ------------------------------------------------------
 
 const chosenTypes = () => [...document.querySelectorAll('input[name="question-type"]:checked')].map((c) => c.value);
-const count = () => Number($('count').value);
+const count = () => Number(document.querySelector('input[name="count"]:checked').value);
+
+// The choices stay for next time.
+const CHOICES = 'quizzer.choices';
+function restoreChoices() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(CHOICES)); } catch { /* private mode, or not ours */ }
+  const n = document.querySelector(`input[name="count"][value="${Number(saved?.count)}"]`);
+  if (n) n.checked = true;
+  if (Array.isArray(saved?.types) && saved.types.length) {
+    for (const c of document.querySelectorAll('input[name="question-type"]')) c.checked = saved.types.includes(c.value);
+  }
+}
+
+// The same choice as upForReview() on the server.
+function planLine(cards) {
+  const due = cards.filter((c) => c.due).length;
+  const fresh = cards.filter((c) => c.isNew).length;
+  const takeDue = Math.min(due, count());
+  const takeNew = Math.min(fresh, count() - takeDue);
+  const parts = [takeDue && plural(takeDue, 'due card'), takeNew && plural(takeNew, 'new card')].filter(Boolean);
+  return !cards.length ? '' : parts.length
+    ? `Going through the cards or learning with Socrates covers ${parts.join(' and ')}.`
+    : 'Nothing is due here. Going through the cards or learning with Socrates is extra practice.';
+}
 
 function updateOptions() {
-  const names = { mc: 'multiple choice', tf: 'true or false', short: 'short answer' };
-  const types = chosenTypes().map((t) => names[t]);
-  $('count-value').textContent = count();
-  $('options-line').textContent = types.length
-    ? `${count()} at a time. Questions: ${types.join(', ')}.`
-    : 'Pick at least one kind of question.';
+  const types = chosenTypes();
+  $('types-none').classList.toggle('hidden', types.length > 0);
+  $('plan-line').textContent = state.note === null ? planLine(cardsInScope()) : '';
   // A topic or "Everything" already spans decks.
   $('quiz-connected-row').classList.toggle('hidden', state.deck === 'All' || Boolean(state.topic) || state.note !== null);
   const any = state.note === null ? cardsInScope().length > 0 : Boolean(chosenNote()?.questions);
@@ -244,7 +266,11 @@ function updateOptions() {
   $('quiz-start-btn').disabled = !any || !types.length;
   $('start-btn').disabled = !any;
 }
-$('options').addEventListener('input', updateOptions);
+$('choices').addEventListener('input', () => {
+  try { localStorage.setItem(CHOICES, JSON.stringify({ types: chosenTypes(), count: count() })); } catch { /* private mode */ }
+  updateOptions();
+});
+restoreChoices();
 document.addEventListener('scopechange', updateOptions);
 
 // --- Cards from memory ---------------------------------------------------
@@ -528,12 +554,30 @@ function renderHistoryDetail(entry) {
   section('Background', cluster.background);
   section('Intuition', cluster.intuition);
   $('history-about').replaceChildren(...about);
+  showPastTalk(entry);
 
   const items = historyItems(entry);
   $('history-card-list').replaceChildren(...items.map(resultItem));
   $('history-no-quiz-payload').textContent = entry.mode === 'tutor' ? 'No ratings were saved from this session.' : 'This older entry did not save its questions, only the score.';
   $('history-no-quiz-payload').classList.toggle('hidden', items.length > 0);
   $('history-retake-btn').classList.toggle('hidden', !canRepeat(entry));
+}
+
+// Mission Control keeps the conversation.
+async function showPastTalk(entry) {
+  const show = entry.mode === 'tutor' && Boolean(entry.taskId);
+  $('history-talk').classList.toggle('hidden', !show);
+  $('history-talk-log').replaceChildren();
+  if (!show) return;
+  $('history-talk-status').textContent = 'Loading';
+  try {
+    const { messages } = await api(`/api/tutor/${encodeURIComponent(entry.taskId)}/messages?after=0&wait=0`);
+    if (openEntry !== entry) return;
+    window.TutorChat.render($('history-talk-log'), messages);
+    $('history-talk-status').textContent = '';
+  } catch (e) {
+    if (openEntry === entry) $('history-talk-status').textContent = `Could not load the conversation: ${e.message}`;
+  }
 }
 
 const canRepeat = (entry) => entry.mode !== 'tutor' && entry.sessionType !== 'cluster';

@@ -130,6 +130,23 @@ describe('card copy and links', () => {
   });
 });
 
+describe('what is up for review', () => {
+  const card = (id, kind) => ({ id, due: kind === 'due', isNew: kind === 'new' });
+  const ids = (cards, count) => store.upForReview(cards, count).map((c) => c.id);
+  const deck = [card(1, 'later'), card(2, 'new'), card(3, 'due'), card(4, 'later'), card(5, 'due'), card(6, 'new')];
+
+  it('takes due cards, then new ones, and never a card planned for later', () => {
+    assert.deepEqual(ids(deck, 10), [3, 5, 2, 6]);
+    assert.deepEqual(ids(deck, 3), [3, 5, 2]);
+    assert.deepEqual(ids(deck, 1), [3]);
+  });
+
+  it('offers the other cards as extra practice when nothing is due or new', () => {
+    assert.deepEqual(ids([card(1, 'later'), card(4, 'later')], 10), [1, 4]);
+    assert.deepEqual(ids([], 10), []);
+  });
+});
+
 describe('card routes', () => {
   it('serve cards, links and topics, also after a restart with Anki down', async () => {
     const fake = await startFakeAnki();

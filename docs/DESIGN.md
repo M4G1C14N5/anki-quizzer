@@ -34,6 +34,13 @@ deck it connects, which is the tag graph made visible. Below that come the ways 
 Socrates), then its cards, then what was studied lately. Anything left open is offered at the top. A session shows one
 thing at a time and ends on the results, with the ratings to confirm.
 
+The header stays in view and is one line high. How many and which kinds of questions are chosen right above the buttons
+and remembered. A session with Socrates is a chat: newest message at the bottom, the answer field always in reach. Mission
+Control keeps the conversation, so History can show it again.
+
+The site has an app file and icons for a phone's home screen. The link to `manifest.webmanifest` sends the sign-in cookies,
+because the site is behind Cloudflare Access.
+
 Everything on this page comes from one request for the cards (`GET /api/cards`), so choosing is instant and works from
 the last copy while Anki is down. The colour is a blackboard green from the logo; size and space do the work that boxes
 did before.
@@ -105,6 +112,12 @@ Socrates writes questions through a Mission Control task, over the same API as t
 `question_jobs` holds each job. The page asks for the open job when it loads and every few seconds while one runs; that
 request fetches and stores the result, so closing the page loses nothing. The quizzer's only link to Mission Control is
 this HTTP API. It never reads or writes Mission Control's database.
+
+## What is up for review
+
+Going through the cards and learning with Socrates use the same choice (`upForReview` in `lib/cards.js`): cards Anki has
+due, then cards never reviewed, up to the chosen number. Cards planned for later are left out. Only when nothing is due or
+new do they come up, as extra practice, and the page says so. A quiz covers the whole subject but puts due cards first.
 
 ## Choosing a quiz
 

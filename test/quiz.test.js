@@ -32,20 +32,24 @@ describe('/api/quiz, cards to go through from memory', () => {
   after(async () => { await app.stop(); await fake.close(); });
 
   it('returns cards as written, with their tags', async () => {
-    const { cards } = await (await postQuiz(app.base, { deck: 'All', count: 50 })).json();
-    assert.equal(cards.length, fake.cards.length);
+    const ask = async (body) => (await (await postQuiz(app.base, body)).json()).cards;
+    const due = fake.cards.filter((c) => c.due).length;
+    assert.equal((await ask({ deck: 'All', count: 50 })).length, due, 'nothing that is planned for later');
+    const { cards } = await (await fetch(`${app.base}/api/cards`)).json();
     const card = cards.find((c) => c.front.startsWith("What's the difference between CMD"));
     assert.ok(card.back.includes('docker run <image> other_cmd'));
     assert.deepEqual(card.tags, ['docker-basics', 'dockerfile']);
   });
 
-  it('covers a topic across decks, due cards first', async () => {
-    const { cards } = await (await postQuiz(app.base, { deck: 'All', tag: 'firewall-concepts', count: 2 })).json();
+  it('covers a topic with its due cards only, until nothing is due', async () => {
+    const ask = async (body) => (await (await postQuiz(app.base, body)).json()).cards;
     const topic = fake.cards.filter((c) => c.tags.includes('firewall-concepts'));
-    assert.equal(topic.filter((c) => c.due).length, 1);
-    assert.equal(cards[0].id, topic.find((c) => c.due).id);
-    const all = (await (await postQuiz(app.base, { deck: 'All', tag: 'firewall-concepts', count: 20 })).json()).cards;
-    assert.deepEqual([...new Set(all.map((c) => c.deckName))].sort(), ['Docker', 'UFW']);
+    const due = topic.filter((c) => c.due);
+    assert.equal(due.length, 1);
+    assert.deepEqual((await ask({ deck: 'All', tag: 'firewall-concepts', count: 20 })).map((c) => c.id), [due[0].id]);
+    const linux = fake.cards.find((c) => c.deck === 'Linux' && c.tags.includes('archives'));
+    assert.equal(linux.due, false);
+    assert.deepEqual((await ask({ deck: 'All', tag: 'archives', count: 20 })).map((c) => c.id), [linux.id], 'extra practice');
   });
 
   it('finds links to other decks, even when the own deck has more', async () => {

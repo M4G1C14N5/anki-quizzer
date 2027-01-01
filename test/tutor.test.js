@@ -153,6 +153,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
           case 'cardsInfo':
             result = (parsed.params.cards || []).map((id) => ({
               cardId: id,
+              note: id,
               deckName: 'UFW',
               interval: 1,
               ease: 2500,
@@ -265,7 +266,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     });
     assert.equal(qRes.status, 200);
     const qData = await qRes.json();
-    assert.equal(qData.cards.length, 2);
+    assert.deepEqual(qData.cards.map((c) => c.id), [101], 'only the card that is due');
 
     const fRes = await fetch(`${appBaseUrl}/api/finish`, {
       method: 'POST',
@@ -303,7 +304,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     assert.equal(startRes.status, 201);
     const started = await startRes.json();
     assert.equal(started.taskId, 'task-1');
-    assert.equal(mcState.startedSessions[0].cards.length, 2);
+    assert.deepEqual(mcState.startedSessions[0].cards.map((c) => c.id), [101], 'only the card that is due');
     assert.equal(mcState.startedSessions[0].target, 4);
 
     // 3. Student sends answer & tutor completes with result
