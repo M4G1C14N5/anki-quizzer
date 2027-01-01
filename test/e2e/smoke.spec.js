@@ -235,10 +235,22 @@ test('the home screen icon and app file are there', async ({ page, request }) =>
   await page.goto(app.base);
   const href = (sel) => page.locator(sel).getAttribute('href');
   const manifest = await (await request.get(app.base + await href('link[rel=manifest]'))).json();
-  for (const src of [await href('link[rel=apple-touch-icon]'), ...manifest.icons.map((i) => i.src)]) {
+  const pngIcons = [
+    await href('link[rel=apple-touch-icon]'),
+    await href('link[rel=icon][sizes="32x32"]'),
+    await href('link[rel=icon][sizes="16x16"]'),
+    ...manifest.icons.map((i) => i.src),
+  ];
+  for (const src of pngIcons) {
     const r = await request.get(app.base + src);
+    expect(r.status(), src).toBe(200);
     expect(r.headers()['content-type'], src).toBe('image/png');
   }
+  const ico = await request.get(app.base + await href('link[rel=icon][sizes="any"]'));
+  expect(ico.status(), '/favicon.ico').toBe(200);
+  await expect(page.locator('.brand-logo')).toBeVisible();
+  const loaded = await page.locator('.brand-logo').evaluate((img) => img.complete && img.naturalWidth === 192);
+  expect(loaded).toBe(true);
 });
 
 test('the header stays in view and is small', async ({ page }) => {
