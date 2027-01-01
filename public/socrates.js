@@ -117,7 +117,7 @@ window.Socrates = (function () {
     $('note-questions').classList.toggle('hidden', !note);
     if (note) showQuestions($('note-questions-list'), { note: note.id });
   });
-  $('options').addEventListener('input', renderAsk);
+  $('choices').addEventListener('input', renderAsk);
 
   // --- His questions ----------------------------------------------------------
 

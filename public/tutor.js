@@ -239,9 +239,9 @@
     $('tutor-result-panel').classList.add('hidden');
     $('tutor-send-error').classList.add('hidden');
     $('tutor-answer-input').value = '';
-    $('tutor-history-list').replaceChildren();
-    $('tutor-history-details').classList.add('hidden');
-    $('tutor-history-details').open = false;
+    $('tutor-log').replaceChildren();
+    $('tutor-skills').open = false;
+    $('tutor-past').open = false;
   }
 
   async function startTutorSession() {
@@ -260,7 +260,7 @@
       const res = await fetch('/api/tutor/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deck, tag, target, harness }),
+        body: JSON.stringify({ deck, tag, target, harness, count: ui.count() }),
       });
       const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
 
@@ -537,7 +537,7 @@
 
     if (tutor.sessionState === 'live' && tutor.waitingForReplySince) {
       const waitMs = now - tutor.waitingForReplySince;
-      $('tutor-thinking-text').textContent = `Socrates is thinking, ${formatDuration(waitMs)}`;
+      $('tutor-thinking').textContent = `Socrates is thinking, ${formatDuration(waitMs)}`;
       if (waitMs >= STALLED_THRESHOLD_MS) {
         showStalledBanner(
           'Socrates is taking longer than usual',
@@ -646,40 +646,32 @@
     renderChatView(false);
   }
 
+  // Adds the messages that are not on screen yet, oldest first. Returns how many.
+  function renderChat(box, messages) {
+    const fresh = messages.filter((m) => m.kind === 'message').slice(box.childElementCount);
+    for (const m of fresh) {
+      const mine = m.role === 'student';
+      const at = new Date(m.at);
+      const text = h('div', { className: 'bubble prose' });
+      text.innerHTML = renderMarkdown(m.text); // escapes the text first
+      box.append(h('div', { className: `said${mine ? ' mine' : ''}` },
+        h('p', { className: 'who' }, mine ? 'You' : 'Socrates', Number.isNaN(at.getTime()) ? null
+          : h('time', { dateTime: m.at }, at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))),
+        text));
+    }
+    return fresh.length;
+  }
+
+  const nearBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
+  const toBottom = () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+
   function renderChatView(readOnly) {
-    const chatMsgs = tutor.messages.filter((m) => m.kind === 'message');
-    let lastTutorIdx = -1;
-    for (let i = chatMsgs.length - 1; i >= 0; i--) {
-      if (chatMsgs[i].role === 'tutor') {
-        lastTutorIdx = i;
-        break;
-      }
-    }
-
-    const currentTutorMsg = lastTutorIdx >= 0 ? chatMsgs[lastTutorIdx] : null;
-    if (currentTutorMsg) {
-      $('tutor-current-question').innerHTML = renderMarkdown(currentTutorMsg.text);
-    }
-
-    // Previous turns (everything strictly before the latest tutor message)
-    const historyMsgs = lastTutorIdx > 0 ? chatMsgs.slice(0, lastTutorIdx) : [];
-
-    $('tutor-history-details').classList.toggle('hidden', !historyMsgs.length);
-    $('tutor-history-summary').textContent = `Earlier in this session (${historyMsgs.length})`;
-    $('tutor-history-list').innerHTML = historyMsgs.map((m) => (m.role === 'tutor'
-      ? `<div class="prose">${renderMarkdown(m.text)}</div>`
-      : `<div class="student pre-line">You: ${escapeHtml(m.text)}</div>`)).join('');
-
-    // Pending student reply while Socrates thinks
-    const trailingStudent = lastTutorIdx >= 0 ? chatMsgs.slice(lastTutorIdx + 1).filter((m) => m.role === 'student') : [];
-    const pendingWrap = $('tutor-pending-reply');
-    if (trailingStudent.length && !readOnly) {
-      const latestStudent = trailingStudent[trailingStudent.length - 1];
-      $('tutor-student-last-text').textContent = latestStudent.text;
-      pendingWrap.classList.remove('hidden');
-    } else {
-      pendingWrap.classList.add('hidden');
-    }
+    // Follow the conversation, unless you scrolled up to read something again.
+    const first = !$('tutor-log').childElementCount;
+    const follow = first || nearBottom();
+    const added = renderChat($('tutor-log'), tutor.messages);
+    const last = tutor.messages.filter((m) => m.kind === 'message').pop();
+    $('tutor-thinking').classList.toggle('hidden', readOnly || last?.role !== 'student');
 
     // Input controls
     const inputArea = $('tutor-input-area');
@@ -690,6 +682,7 @@
     for (const b of document.querySelectorAll('[data-tutor-cmd]')) {
       b.disabled = disabled;
     }
+    if (added && (follow || last.role === 'student')) toBottom();
   }
 
   function skillRow(s) {
@@ -700,7 +693,8 @@
   }
 
   function renderSkillMap() {
-    $('tutor-skills').classList.toggle('hidden', !tutor.skills.length);
+    $('tutor-skills').classList.toggle('hidden', !tutor.skills.length || tutor.sessionState === 'completed');
+    $('tutor-skills-summary').textContent = `What you know so far (${plural(tutor.skills.length, 'skill')})`;
     $('skill-map-list').replaceChildren(...tutor.skills.map(skillRow));
   }
 
@@ -759,7 +753,7 @@
       errEl.classList.remove('hidden');
     } finally {
       tutor.sending = false;
-      $('tutor-send-btn').textContent = 'Send answer';
+      $('tutor-send-btn').textContent = 'Send';
       if (tutor.sessionState === 'live') {
         renderChatView(false);
         if (fromDraft) $('tutor-answer-input').focus();
@@ -771,6 +765,7 @@
 
   function renderCompletionPanel() {
     const result = tutor.result;
+    renderChat($('tutor-past-log'), tutor.messages);
     $('review-skill-list').replaceChildren(...tutor.skills.map(skillRow));
 
     if (!result) {
@@ -1063,7 +1058,9 @@
   });
 
   $('tutor-answer-input').addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    // Enter sends, Shift+Enter starts a new line. On a touch keyboard Enter is always a new line.
+    const send = e.key === 'Enter' && !e.shiftKey && !e.isComposing && (e.ctrlKey || e.metaKey || window.matchMedia('(pointer: fine)').matches);
+    if (send) {
       e.preventDefault();
       sendStudentMessage($('tutor-answer-input').value, { fromDraft: true });
     }
@@ -1110,6 +1107,8 @@
       offerRejoin();
     }
   });
+
+  window.TutorChat = { render: renderChat };
 
   loadTutorConfig();
   offerRejoin();

@@ -28,9 +28,8 @@ const deck = (page, name) => page.locator('.subject', { hasText: name });
 const topic = (page, name) => page.locator('#topic-list .topic', { hasText: name });
 const go = (page, name) => page.locator('.nav-link', { hasText: name }).click();
 async function setOptions(page, { count, types }) {
-  await page.locator('#options summary').click();
-  if (types) for (const t of ['mc', 'tf', 'short']) await page.locator(`input[value="${t}"]`).setChecked(types.includes(t));
-  if (count) await page.locator('#count').fill(String(count));
+  if (types) for (const t of ['mc', 'tf', 'short']) await page.locator(`#types input[value="${t}"]`).setChecked(types.includes(t));
+  if (count) await page.locator(`#count input[value="${count}"]`).check();
 }
 
 // Answers what is on screen. Returns the question type.
@@ -51,7 +50,7 @@ async function answerOne(page, correct) {
 test('mixed quiz: all three types, then nothing is saved to Anki until it is confirmed', async ({ page }, info) => {
   await page.goto(app.base);
   await deck(page, 'Linux').click();
-  await setOptions(page, { count: 7 });
+  await setOptions(page, { count: 15 }); // the deck has 7 cards
   await shot(page, info, 'study-options');
   await page.locator('#quiz-start-btn').click();
 
@@ -92,18 +91,18 @@ test('mixed quiz: all three types, then nothing is saved to Anki until it is con
 
 test('only the chosen types, and an open quiz can be continued', async ({ page }) => {
   await page.goto(app.base);
-  await setOptions(page, { count: 3, types: [] });
+  await setOptions(page, { count: 5, types: [] });
   await expect(page.locator('#quiz-start-btn')).toBeDisabled();
   await page.locator('input[value="short"]').check();
   await page.locator('#quiz-start-btn').click();
   expect(await answerOne(page, false)).toBe('Short answer');
   await page.locator('#mixed-next').click();
-  await expect(page.locator('#mixed-count')).toHaveText('Question 2 of 3');
+  await expect(page.locator('#mixed-count')).toHaveText('Question 2 of 5');
 
   await page.reload();
-  await expect(page.locator('#open-work')).toContainText('1 of 3 answered');
+  await expect(page.locator('#open-work')).toContainText('1 of 5 answered');
   await page.locator('#open-work').getByRole('button', { name: 'Continue' }).click();
-  await expect(page.locator('#mixed-count')).toHaveText('Question 2 of 3');
+  await expect(page.locator('#mixed-count')).toHaveText('Question 2 of 5');
   await page.locator('#mixed-end').click();
   await expect(page.locator('#card-list .rating-select')).toHaveValue('again');
   expect(fake.writes()).toEqual([]);
@@ -176,20 +175,41 @@ test('learning with Socrates: conversation, skills, and saving only after confir
   expect(mc.jobs[0].body.deck).toBe('UFW');
 
   mc.say('What does `ufw deny 80` do to traffic that is **already** connected?');
-  await expect(page.locator('#tutor-current-question')).toContainText('already');
-  await page.locator('#tutor-answer-input').fill('It keeps going');
+  const said = page.locator('#tutor-log .said');
+  await expect(said).toContainText(['already']);
+  await page.locator('#tutor-answer-input').fill('It keeps <b>going</b>');
   await page.locator('#tutor-send-btn').click();
-  await expect(page.locator('#tutor-pending-reply')).toContainText('It keeps going');
+  await expect(said.nth(1)).toContainText('It keeps <b>going</b>'); // shown as typed
+  await expect(said.nth(1)).toHaveClass(/mine/);
+  await expect(page.locator('#tutor-thinking')).toBeVisible();
   mc.map([{ name: 'Default policies', level: 2 }, { name: 'Rule order', level: 4 }]);
   mc.say('Right. Now which rule wins when two rules match?\n\n```\nufw allow 80\nufw deny 80\n```');
-  await expect(page.locator('#tutor-current-question')).toContainText('which rule wins');
+  await expect(said.nth(2)).toContainText('which rule wins');
+  await expect(page.locator('#tutor-thinking')).toBeHidden();
   await expect(page.locator('#skill-map-list li')).toHaveCount(2);
-  await page.locator('#tutor-history-summary').click();
-  await shot(page, info, 'socrates');
+  for (let i = 1; i <= 6; i++) {
+    await page.getByRole('button', { name: 'Hint' }).click();
+    mc.say(`Hint ${i}: ufw reads its rules from top to bottom.`);
+    await expect(said).toHaveCount(3 + 2 * i);
+  }
+  // The newest message, the answer field and the header are in view; older messages are above.
+  await expect(said.last()).toBeInViewport();
+  await expect(page.locator('#tutor-answer-input')).toBeInViewport();
+  await expect(page.locator('.top')).toBeInViewport();
+  await expect(said.first()).not.toBeInViewport();
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-socrates-chat.png` });
+  // Reading something again is not interrupted by a new message.
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  mc.say('Take your time.');
+  await expect(said).toHaveCount(16);
+  await expect(said.first()).toBeInViewport();
+  await page.locator('#tutor-skills-summary').click();
+  await expect(page.locator('#skill-map-list li').first()).toBeVisible();
 
   await page.reload();
   await page.locator('#open-work').getByRole('button', { name: 'Continue' }).click();
-  await expect(page.locator('#tutor-current-question')).toContainText('which rule wins');
+  await expect(said).toHaveCount(16);
+  await expect(said.last()).toBeInViewport();
 
   const { id } = fake.cards.find((c) => c.deck === 'UFW');
   mc.finish({
@@ -204,6 +224,65 @@ test('learning with Socrates: conversation, skills, and saving only after confir
   await page.locator('#tutor-confirm-apply-btn').click();
   await expect(page.locator('#tutor-apply-status')).toHaveText('Saved 1 rating to Anki.');
   expect(fake.answered()).toEqual([{ cardId: id, ease: 3 }]);
+
+  await go(page, 'History');
+  await page.locator('#history-list button').first().click();
+  await expect(page.locator('#history-talk-log .said')).toHaveCount(16);
+  await shot(page, info, 'history-conversation');
+});
+
+test('the home screen icon and app file are there', async ({ page, request }) => {
+  await page.goto(app.base);
+  const href = (sel) => page.locator(sel).getAttribute('href');
+  const manifest = await (await request.get(app.base + await href('link[rel=manifest]'))).json();
+  for (const src of [await href('link[rel=apple-touch-icon]'), ...manifest.icons.map((i) => i.src)]) {
+    const r = await request.get(app.base + src);
+    expect(r.headers()['content-type'], src).toBe('image/png');
+  }
+});
+
+test('the header stays in view and is small', async ({ page }) => {
+  await page.goto(app.base);
+  await expect(page.locator('#cards-list .row').first()).toBeVisible();
+  await page.evaluate(() => window.scrollTo({ top: 600, behavior: 'instant' }));
+  const box = await page.locator('.top').boundingBox();
+  expect(box.y).toBe(0);
+  expect(box.height).toBeLessThanOrEqual(48);
+});
+
+test('cards and Socrates take what is due, then new cards, and the page says so first', async ({ page }, info) => {
+  const ufw = fake.cards.filter((c) => c.deck === 'UFW');
+  for (const c of ufw) c.due = false;
+  ufw[2].due = true;
+  Object.assign(ufw[3], { reps: 0, interval: 0 });
+  await page.goto(app.base);
+  await deck(page, 'UFW').click();
+  await expect(page.locator('#scope-line')).toHaveText('4 cards in UFW, 1 due, 1 new.');
+  await expect(page.locator('#plan-line')).toHaveText('Going through the cards or learning with Socrates covers 1 due card and 1 new card.');
+  await shot(page, info, 'study-due');
+  await page.locator('#start-btn').click();
+  await expect(page.locator('#fc-count')).toHaveText('Card 1 of 2');
+  await expect(page.locator('#card-front')).toHaveText(ufw[2].front);
+  await page.locator('#end-quiz').click();
+  await page.locator('#start-tutor-btn').click();
+  await expect(page.locator('#tutor-startup-heading')).toBeVisible();
+  expect(mc.jobs[0].body.cards.map((c) => c.id)).toEqual([ufw[2].id, ufw[3].id]);
+});
+
+test('the choice of questions is kept for next time', async ({ page }) => {
+  await page.goto(app.base);
+  await setOptions(page, { count: 5, types: ['tf'] });
+  await page.reload();
+  await expect(page.locator('#count input[value="5"]')).toBeChecked();
+  await expect(page.locator('#types input[value="mc"]')).not.toBeChecked();
+  await deck(page, 'Linux').click();
+  await page.locator('#quiz-start-btn').click();
+  await expect(page.locator('#mixed-count')).toHaveText('Question 1 of 5');
+  await expect(page.locator('#mixed-type')).toHaveText('True or false');
+  await go(page, 'Study');
+  await page.locator('#types input[value="tf"]').uncheck();
+  await expect(page.locator('#types-none')).toBeVisible();
+  await expect(page.locator('#quiz-start-btn')).toBeDisabled();
 });
 
 test('everything but saving works from the last copy while Anki is down', async ({ page }) => {
@@ -241,6 +320,7 @@ test('Socrates writes questions about a subject: marked, with their source, remo
 
   await deck(page, 'UFW').click();
   await setOptions(page, { types: ['tf'] });
+  await page.locator('#options summary').click();
   await page.locator('#quiz-connected').uncheck();
   await page.locator('#quiz-start-btn').click();
   await expect(page.locator('#mixed-type')).not.toBeEmpty();

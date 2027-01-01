@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#12271d">
 <title>Quizzer</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<meta name="apple-mobile-web-app-title" content="Quizzer">
 <link rel="preload" href="/fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
 </head>
@@ -51,23 +54,34 @@
         <input type="text" id="notes-goal" maxlength="500" placeholder="What do you want to learn from them? (optional)">
         <button type="submit" id="notes-send" class="btn btn-main">Have Socrates write questions</button>
       </form>
+      <div id="choices" class="choices-made">
+        <fieldset class="picker" id="count">
+          <legend>How many</legend>
+          <label><input type="radio" name="count" value="5"><span>5</span></label>
+          <label><input type="radio" name="count" value="10" checked><span>10</span></label>
+          <label><input type="radio" name="count" value="15"><span>15</span></label>
+          <label><input type="radio" name="count" value="20"><span>20</span></label>
+          <label><input type="radio" name="count" value="30"><span>30</span></label>
+        </fieldset>
+        <fieldset class="picker" id="types">
+          <legend>Quiz questions</legend>
+          <label><input type="checkbox" name="question-type" value="mc" checked><span>Multiple choice</span></label>
+          <label><input type="checkbox" name="question-type" value="tf" checked><span>True or false</span></label>
+          <label><input type="checkbox" name="question-type" value="short" checked><span>Short answer</span></label>
+        </fieldset>
+        <p id="types-none" class="note hidden" role="status">Pick at least one kind of question for a quiz.</p>
+      </div>
       <div class="ways" id="ways">
         <button type="button" id="quiz-start-btn" class="btn btn-main" disabled>Quiz me</button>
         <button type="button" id="start-btn" class="btn" disabled>Go through the cards</button>
         <button type="button" id="start-tutor-btn" class="btn" disabled>Learn with Socrates</button>
       </div>
       <p id="start-error" class="note bad hidden" role="alert"></p>
+      <p id="plan-line" class="muted plan-line"></p>
       <p id="ask-line" class="ask-line hidden"><span id="ask-text"></span> <button type="button" id="ask-btn" class="link">Ask Socrates to write some</button></p>
       <details class="options" id="options">
-        <summary><span id="options-line"></span> <span class="link">Change</span></summary>
+        <summary><span class="link">More options</span></summary>
         <div class="options-body">
-          <label class="option-line" for="count">How many <input type="range" id="count" min="3" max="30" value="10"> <output id="count-value" for="count">10</output></label>
-          <fieldset class="option-line">
-            <legend>Questions</legend>
-            <label><input type="checkbox" name="question-type" value="mc" checked> Multiple choice</label>
-            <label><input type="checkbox" name="question-type" value="tf" checked> True or false</label>
-            <label><input type="checkbox" name="question-type" value="short" checked> Short answer</label>
-          </fieldset>
           <label class="option-line" id="quiz-connected-row"><input type="checkbox" id="quiz-connected" checked> Mix in linked cards from other decks</label>
           <fieldset class="option-line">
             <legend>Socrates teaches until</legend>
@@ -149,9 +163,15 @@
 
   <!-- Learning with Socrates, then what to save from it -->
   <section id="tutor" class="screen focus" aria-label="Learning with Socrates">
-    <div class="focus-top">
-      <span><strong id="tutor-title"></strong> <span id="tutor-state-text" class="muted" role="status"></span></span>
-      <button type="button" id="tutor-leave-btn" class="link">Back</button>
+    <div class="chat-top">
+      <div class="focus-top">
+        <span><strong id="tutor-title"></strong> <span id="tutor-state-text" class="muted" role="status"></span></span>
+        <button type="button" id="tutor-leave-btn" class="link">Back</button>
+      </div>
+      <details id="tutor-skills" class="more hidden">
+        <summary id="tutor-skills-summary"></summary>
+        <ul class="skills" id="skill-map-list"></ul>
+      </details>
     </div>
     <p id="tutor-poll-error" class="note hidden" role="status"></p>
     <div id="tutor-stalled-banner" class="note hidden" role="alert">
@@ -173,37 +193,24 @@
         <p id="tutor-approval-actions" class="hidden"><a id="tutor-approval-mc-link" class="btn btn-main" href="#" target="_blank" rel="noopener noreferrer">Approve in Mission Control</a></p>
       </div>
       <div id="tutor-chat-panel" class="hidden">
-        <div id="tutor-current-question" class="prompt prose" aria-live="polite"></div>
-        <div id="tutor-pending-reply" class="own-answer hidden" role="status">
-          <p id="tutor-student-last-text" class="pre-line"></p>
-          <p id="tutor-thinking-text" class="muted">Socrates is thinking</p>
-        </div>
-        <div id="tutor-input-area">
-          <form id="tutor-answer-form" class="answer-form">
-            <label for="tutor-answer-input" class="sr-only">Your answer</label>
-            <textarea id="tutor-answer-input" rows="4" maxlength="8000" placeholder="Your answer"></textarea>
-            <p id="tutor-send-error" class="note bad hidden" role="alert"></p>
-            <div class="form-foot">
-              <button type="submit" id="tutor-send-btn" class="btn btn-main">Send answer</button>
-              <button type="button" class="link" id="tutor-insert-code-btn">Add code</button>
-            </div>
-          </form>
+        <div id="tutor-log" class="chat" role="log" aria-label="Conversation with Socrates"></div>
+        <p id="tutor-thinking" class="muted thinking hidden">Socrates is thinking</p>
+        <div id="tutor-input-area" class="composer">
           <div class="asks" role="group" aria-label="Ask Socrates">
-            <button type="button" class="link" data-tutor-cmd="hint">Give me a hint</button>
+            <button type="button" class="link" data-tutor-cmd="hint">Hint</button>
             <button type="button" class="link" data-tutor-cmd="easier">Easier</button>
             <button type="button" class="link" data-tutor-cmd="harder">Harder</button>
-            <button type="button" class="link" data-tutor-cmd="just tell me">Just tell me</button>
+            <button type="button" class="link" data-tutor-cmd="just tell me">Tell me</button>
+            <button type="button" class="link" id="tutor-insert-code-btn">Code</button>
             <button type="button" class="link" data-tutor-cmd="I would like to wrap up and finish the session now.">Finish</button>
           </div>
+          <form id="tutor-answer-form">
+            <label for="tutor-answer-input" class="sr-only">Your answer</label>
+            <textarea id="tutor-answer-input" rows="1" maxlength="8000" placeholder="Your answer"></textarea>
+            <button type="submit" id="tutor-send-btn" class="btn btn-main">Send</button>
+          </form>
+          <p id="tutor-send-error" class="note bad hidden" role="alert"></p>
         </div>
-        <details id="tutor-history-details" class="more hidden">
-          <summary id="tutor-history-summary"></summary>
-          <div id="tutor-history-list" class="talk"></div>
-        </details>
-      </div>
-      <div id="tutor-skills" class="under hidden">
-        <h2>What you know so far</h2>
-        <ul class="skills" id="skill-map-list"></ul>
       </div>
     </div>
 
@@ -212,6 +219,10 @@
       <p id="tutor-result-meta" class="muted"></p>
       <p id="tutor-result-summary-text"></p>
       <ul class="skills" id="review-skill-list"></ul>
+      <details class="more" id="tutor-past">
+        <summary>Read the conversation again</summary>
+        <div id="tutor-past-log" class="chat"></div>
+      </details>
 
       <section id="tutor-ratings-section" class="under">
         <div class="under-head">
@@ -275,6 +286,11 @@
       <p id="history-score-detail"></p>
       <div id="history-about" class="prose"></div>
       <ol class="card-list" id="history-card-list"></ol>
+      <section id="history-talk" class="under hidden">
+        <h2>The conversation</h2>
+        <p id="history-talk-status" class="muted" role="status"></p>
+        <div id="history-talk-log" class="chat"></div>
+      </section>
       <p class="muted hidden" id="history-no-quiz-payload"></p>
     </div>
   </section>

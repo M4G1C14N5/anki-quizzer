@@ -12,7 +12,7 @@ const root = path.join(__dirname, '..');
 
 describe('no Anki write before Confirm', () => {
   let fake; let app;
-  beforeEach(async () => { fake = await startFakeAnki(); app = await startApp({ ANKI_URL: fake.url }); });
+  beforeEach(async () => { fake = await startFakeAnki(); for (const c of fake.cards) c.due = true; app = await startApp({ ANKI_URL: fake.url }); });
   afterEach(async () => { await app.stop(); await fake.close(); });
 
   // Every way to end a quiz. Each returns the review to confirm (null if there is nothing to rate).

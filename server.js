@@ -321,16 +321,12 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
     }
     const harness = body.harness === 'agy' ? 'agy' : 'claude';
 
-    const cardIds = await anki('findCards', { query: q.query });
-    if (!Array.isArray(cardIds) || !cardIds.length) {
-      return res.status(400).json({ error: `No cards found for ${q.label}.` });
-    }
-
-    // Shuffle before capping so large decks get a representative sample if > MAX_CARDS.
-    const poolIds = cardIds.length > tutorLib.MAX_CARDS
-      ? shuffleInPlace(cardIds.slice()).slice(0, tutorLib.MAX_CARDS)
-      : cardIds;
-    const rawCards = await fetchCardsByIds(poolIds);
+    await cardSync.ensureFresh();
+    const inScope = cardStore.listCards(db, { deck: queryText(body.deck), tag: queryText(body.tag) });
+    if (!inScope.length) return res.status(400).json({ error: `No cards found for ${q.label}.` });
+    // The same choice as for going through the cards: what Anki has due, then new cards.
+    const count = Math.max(1, Math.min(50, parseInt(body.count, 10) || 10));
+    const rawCards = cardStore.upForReview(shuffleInPlace(inScope), count);
     const savedSkills = await tutorLib.loadSavedSkills(DATA_DIR, q.deckName, q.tag);
     const fitted = tutorLib.fitCardsToContextBudget({
       deckLabel: q.label,
@@ -372,8 +368,8 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
       target,
       harness,
       cardCount: fitted.cards.length,
-      totalAvailable: cardIds.length,
-      truncated: fitted.truncated || cardIds.length > tutorLib.MAX_CARDS,
+      totalAvailable: inScope.length,
+      truncated: fitted.truncated,
       startedAt: new Date().toISOString(),
       cardsById,
       applied: null,
@@ -381,7 +377,7 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
 
     console.log(
       `[tutor] started taskId=${mcRes.body.taskId} deck="${q.label}" target=${target}` +
-      ` harness=${harness} cards=${fitted.cards.length}/${cardIds.length} state=${mcRes.body.state}`,
+      ` harness=${harness} cards=${fitted.cards.length}/${inScope.length} state=${mcRes.body.state}`,
     );
 
     res.status(201).json({
@@ -392,8 +388,8 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
       target,
       harness,
       cardCount: fitted.cards.length,
-      totalAvailable: cardIds.length,
-      truncated: fitted.truncated || cardIds.length > tutorLib.MAX_CARDS,
+      totalAvailable: inScope.length,
+      truncated: fitted.truncated,
     });
   } catch (e) {
     if (e && e.status) return res.status(e.status).json({ error: e.message });
@@ -644,8 +640,7 @@ app.post('/api/quiz', async (req, res, next) => {
     await cardSync.ensureFresh();
     const inScope = cardStore.listCards(db, { deck: queryText(deck), tag: queryText(req.body && req.body.tag) });
     if (!inScope.length) return res.json({ deck, count, cards: [], message: 'No cards found here.' });
-    // Due cards first: those are the reviews Anki is waiting for.
-    const cards = shuffleInPlace(inScope).sort((a, b) => b.due - a.due).slice(0, count).map((c) => ({
+    const cards = cardStore.upForReview(shuffleInPlace(inScope), count).map((c) => ({
       id: c.id, front: c.front, back: c.back, tags: c.tags, interval: c.interval, ease: c.factor, deckName: c.deck,
     }));
     res.json({ deck, count, cards });
