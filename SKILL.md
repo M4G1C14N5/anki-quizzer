@@ -74,11 +74,10 @@ All endpoints are on the quizzer server (default `localhost:4318`).
 |--------|-----------------------|----------------------------------|
 | GET    | `/api/health`         | Liveness                         |
 | GET    | `/api/health/full`    | AnkiConnect reachability         |
-| GET    | `/api/decks`          | `{decks: ["Deck1", "Deck2"]}`   |
 | POST   | `/api/quiz`           | Start quiz → returns cards       |
 | POST   | `/api/finish`         | Save a finished quiz, return ratings to confirm |
 | POST   | `/api/reviews/:id/confirm` | Write the confirmed ratings to Anki |
-| GET    | `/api/history`         | Full quiz history (JSONL)        |
+| GET    | `/api/history`         | History of quizzes and sessions        |
 
 ## Questions
 

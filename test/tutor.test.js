@@ -5,32 +5,17 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const { openDb } = require('../lib/db');
 const tutorLib = require('../lib/tutor');
 
 const WRITES = ['answerCards', 'setDueDate', 'setEaseFactors', 'addNote'];
 
 describe('lib/tutor pure helpers', () => {
-  it('builds Anki queries for deck, tag, and deck+tag', () => {
-    assert.deepEqual(tutorLib.buildCardQuery({ deck: 'UFW', tag: '' }), {
-      query: 'deck:"UFW"',
-      label: 'UFW',
-      deckName: 'UFW',
-      tag: null,
-    });
-    assert.deepEqual(tutorLib.buildCardQuery({ deck: 'UFW', tag: 'firewall-concepts' }), {
-      query: 'deck:"UFW" tag:"firewall-concepts"',
-      label: 'UFW (#firewall-concepts)',
-      deckName: 'UFW',
-      tag: 'firewall-concepts',
-    });
-    assert.deepEqual(tutorLib.buildCardQuery({ deck: 'All', tag: 'docker' }), {
-      query: 'tag:"docker"',
-      label: '#docker',
-      deckName: 'All',
-      tag: 'docker',
-    });
-    const empty = tutorLib.buildCardQuery({ deck: 'All', tag: '' });
-    assert.ok(empty.error);
+  it('names the scope of a session: deck, tag, or both', () => {
+    assert.deepEqual(tutorLib.sessionScope({ deck: 'UFW', tag: '' }), { label: 'UFW', deckName: 'UFW', tag: null });
+    assert.deepEqual(tutorLib.sessionScope({ deck: 'UFW', tag: 'firewall-concepts' }), { label: 'UFW (#firewall-concepts)', deckName: 'UFW', tag: 'firewall-concepts' });
+    assert.deepEqual(tutorLib.sessionScope({ deck: 'All', tag: 'docker' }), { label: '#docker', deckName: 'All', tag: 'docker' });
+    assert.ok(tutorLib.sessionScope({ deck: 'All', tag: '' }).error);
   });
 
   it('fits cards within context budget and deduplicates/cleans', () => {
@@ -71,23 +56,17 @@ describe('lib/tutor pure helpers', () => {
     assert.ok(tutorLib.validateApplyPayload({ newCards: [{ front: 'F', back: 'B', deckName: 'All' }] }).error);
   });
 
-  it('persists and loads saved skills per deck/tag scope', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quizzer-tutor-unit-'));
-    try {
-      await tutorLib.saveSkills(tmpDir, 'UFW', 'firewall-concepts', [
-        { name: 'Default policies', level: 4 },
-        { name: 'Rule order', level: 3 },
-      ]);
-      const loaded = await tutorLib.loadSavedSkills(tmpDir, 'UFW', 'firewall-concepts');
-      assert.deepEqual(loaded, [
-        { name: 'Default policies', level: 4 },
-        { name: 'Rule order', level: 3 },
-      ]);
-      const other = await tutorLib.loadSavedSkills(tmpDir, 'UFW', null);
-      assert.deepEqual(other, []);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+  it('keeps skills for each deck and tag, and the last 50 sessions', () => {
+    const db = openDb(':memory:');
+    const skills = [{ name: 'Default policies', level: 4 }, { name: 'Rule order', level: 3 }];
+    tutorLib.saveSkills(db, 'UFW', 'firewall-concepts', skills);
+    assert.deepEqual(tutorLib.loadSavedSkills(db, 'UFW', 'firewall-concepts'), skills);
+    assert.deepEqual(tutorLib.loadSavedSkills(db, 'UFW', null), []);
+    for (let i = 0; i < 55; i++) tutorLib.saveSessionMeta(db, `task-${i}`, { target: 4 });
+    tutorLib.saveSessionMeta(db, 'task-54', { applied: true });
+    assert.equal(db.prepare("SELECT count(*) AS n FROM tutor_state WHERE kind = 'sessions'").get().n, 50);
+    const last = tutorLib.getSessionMeta(db, 'task-54');
+    assert.deepEqual([last.target, last.applied], [4, true]);
   });
 });
 
@@ -134,12 +113,6 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
             break;
           case 'deckNames':
             result = ['UFW', 'Docker'];
-            break;
-          case 'getTags':
-            result = ['firewall-concepts', 'docker-basics'];
-            break;
-          case 'findNotes':
-            result = [101, 102];
             break;
           case 'notesInfo':
             result = [
@@ -285,17 +258,7 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
   it('never writes to Anki during tutor start, chat, completion, or skip — only on explicit apply', async () => {
     ankiCalls.length = 0;
 
-    // 1. Tags & preview
-    const tagsRes = await fetch(`${appBaseUrl}/api/tags?deck=UFW`);
-    assert.equal(tagsRes.status, 200);
-    const tagsData = await tagsRes.json();
-    assert.deepEqual(tagsData.tags, ['firewall-concepts', 'firewall-rules', 'infra']);
-
-    const prevRes = await fetch(`${appBaseUrl}/api/tutor/preview?deck=UFW&tag=firewall-concepts`);
-    const prevData = await prevRes.json();
-    assert.equal(prevData.cardCount, 2);
-
-    // 2. Start session
+    // 1. Start session
     const startRes = await fetch(`${appBaseUrl}/api/tutor/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -371,22 +334,13 @@ describe('Express server tutor proxy + confirmation-only Anki writes', () => {
     });
     assert.equal(dupApply.status, 409);
 
-    // 6. Saved skills carry over into next preview
-    const nextPrev = await fetch(`${appBaseUrl}/api/tutor/preview?deck=UFW&tag=firewall-concepts`);
-    const nextPrevData = await nextPrev.json();
-    assert.deepEqual(nextPrevData.savedSkills, [{ name: 'UFW basics', level: 4 }]);
-  });
-
-  it('returns per-deck total and due counts from /api/decks/stats', async () => {
-    const res = await fetch(`${appBaseUrl}/api/decks/stats`);
-    assert.equal(res.status, 200);
-    const data = await res.json();
-    assert.equal(data.decks.length, 2);
-    assert.equal(data.decks[0].name, 'UFW');
-    assert.equal(data.decks[0].total, 2);
-    assert.equal(data.decks[0].due, 1);
-    assert.equal(data.totalCards, 4);
-    assert.equal(data.totalDue, 2);
+    // 6. The next session starts from the saved skills
+    await fetch(`${appBaseUrl}/api/tutor/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deck: 'UFW', tag: 'firewall-concepts', target: 4 }),
+    });
+    assert.deepEqual(mcState.startedSessions.at(-1).skills, [{ name: 'UFW basics', level: 4 }]);
   });
 
   it('skip endpoint never writes to Anki', async () => {

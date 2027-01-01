@@ -86,4 +86,4 @@ everything, while `docker-networking` is on 3 cards. We handle that with a weigh
 
 1. [ ] `lib/db.js` with migrations, card sync, tag weights
 2. [ ] Question bank, generators, quiz API
-3. [ ] Backup of `/data`
+3. [x] Backup of `/data` (see Backup in the README)

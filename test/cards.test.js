@@ -157,8 +157,6 @@ describe('card routes', () => {
       const one = await app.get(`/api/cards/${list.body.cards[0].id}`);
       assert.ok(one.body.links.some((l) => l.deck === 'Docker'));
       assert.equal((await app.get('/api/cards/5')).status, 404);
-      const { topics } = (await app.get('/api/topics')).body;
-      assert.deepEqual(topics.find((t) => t.tag === 'docker-networking').decks, ['Docker', 'UFW']);
 
       await app.stop({ keepData: true });
       fake.down = true;

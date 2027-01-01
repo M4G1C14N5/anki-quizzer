@@ -87,10 +87,7 @@ Quick reference:
 |--------|------------------------|--------------------------------------------|
 | GET    | `/api/health`          | Fast liveness check                        |
 | GET    | `/api/health/full`     | AnkiConnect reachability probe             |
-| GET    | `/api/decks`           | List all decks from Anki                   |
-| GET    | `/api/tags`            | List tags (all or scoped to `?deck=...`)   |
 | GET    | `/api/tutor/config`    | Tutor channel availability + MC link       |
-| GET    | `/api/tutor/preview`   | Matching card count + saved skills for deck/tag |
 | POST   | `/api/tutor/sessions`  | Start a Socratic tutoring session via MC   |
 | GET    | `/api/tutor/:taskId/messages` | Long-poll tutoring messages, map, and result |
 | POST   | `/api/tutor/:taskId/messages` | Post a student answer or skill command |
@@ -98,7 +95,6 @@ Quick reference:
 | POST   | `/api/tutor/:taskId/skip`  | Record skipped Anki updates without writing to Anki |
 | GET    | `/api/cards?deck=&tag=`       | Cards from the local copy, with tags                       |
 | GET    | `/api/cards/:id`              | One card and the cards linked to it by shared tags         |
-| GET    | `/api/topics?deck=`           | Tags, the decks they connect, and how specific they are    |
 | POST   | `/api/quiz`            | Cards to go through from memory            |
 | POST   | `/api/quizzes`                | New mixed quiz: `{deck?, tag?, count, types?, connected?}`  |
 | GET    | `/api/quizzes/:id`            | The quiz and the answers given so far                      |
@@ -113,7 +109,8 @@ Quick reference:
 | POST   | `/api/finish`          | Save a finished quiz; returns the ratings to confirm |
 | POST   | `/api/reviews/:id/confirm` | The Confirm button: writes the ratings to Anki |
 | GET    | `/api/last-results`    | Last quiz summary                          |
-| GET    | `/api/history`         | Full quiz history (JSONL)                  |
+| GET    | `/api/history`         | Quizzes, rounds and sessions, oldest first |
+| GET    | `/api/backup`          | The whole database, as one file            |
 
 ### `POST /api/quiz`
 
@@ -189,3 +186,17 @@ anki-quizzer/
 
 1. **Cross-network AnkiConnect** — if Anki and the quizzer are on different Docker networks, use the Anki container's host-published port (e.g. `http://192.168.1.x:8764`) instead of the container hostname. See [env-setup.md](references/env-setup.md).
 2. **Cloudflare SSL** — if self-hosting behind Cloudflare, set SSL/TLS mode to "Full" or add an origin SSL certificate for the subdomain.
+
+## Backup
+
+Everything that can't be rebuilt from Anki (questions, answers, history, skills) is in one SQLite file, `DATA_DIR/quizzer.db`.
+
+- The app saves one copy a day in `DATA_DIR/backups` and keeps 7. Those are on the same disk.
+- `scripts/pull-backup.sh` saves a copy on another machine: run it there once a day. It checks the file before keeping it
+  and keeps 30.
+
+```bash
+QUIZZER_URL=http://localhost:4318 BACKUP_DIR=~/backups/quizzer scripts/pull-backup.sh
+```
+
+To restore: stop the app, put the copy in `DATA_DIR` as `quizzer.db`, remove `quizzer.db-wal` and `quizzer.db-shm`, start it.

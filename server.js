@@ -10,10 +10,8 @@
 // Endpoints:
 //   GET  /api/health              -> { ok, ankiUrl, ankiReachable, ankiVersion }
 //   GET  /api/health/full         -> same, with actual AnkiConnect probe
-//   GET  /api/decks               -> { decks: [...] }
 //   GET  /api/cards?deck=&tag=    -> cards from the local copy, with tags
 //   GET  /api/cards/:id           -> { card, links, otherDecks } (cards sharing tags; otherDecks only the real links outside its deck)
-//   GET  /api/topics?deck=        -> tags, the decks they connect and their weight
 //   POST /api/quizzes ...         -> mixed quizzes from the question bank, see routes/quizzes.js
 //   /api/questions/*, /api/notes  -> questions by Socrates, see routes/socrates.js
 //   POST /api/quiz {deck, tag?, count} -> cards to go through from memory
@@ -23,12 +21,14 @@
 //   GET  /api/last-results        -> last quiz summary
 //   GET  /api/history             -> { count, history: [...] } (list view, no quiz payload)
 //   GET  /api/history/:index      -> single history entry with full quiz payload
+//   GET  /api/backup              -> the whole database, for a copy on another machine
 //   GET  /                        -> static public/index.html
 
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
-const fsp = require('fs/promises');
+const crypto = require('crypto');
+const os = require('os');
 const tutorLib = require('./lib/tutor');
 const { createAnki } = require('./lib/anki');
 const { createAnkiWriter, RATINGS } = require('./lib/anki-writer');
@@ -38,17 +38,19 @@ const { refreshBank } = require('./lib/questions/bank');
 const { createReview, confirmReview, isEarly } = require('./lib/reviews');
 const { quizRoutes } = require('./routes/quizzes');
 const { socratesRoutes } = require('./routes/socrates');
+const history = require('./lib/history');
+const { copyTo, startBackups } = require('./lib/backup');
 const { stripHtml } = require('./lib/text');
 
 const PORT = parseInt(process.env.PORT || '4318', 10);
 const ANKI_URL = process.env.ANKI_URL || 'http://anki-desktop:8765';
 const ANKI_TIMEOUT_MS = parseInt(process.env.ANKI_TIMEOUT_MS || '8000', 10);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const LAST_RESULTS = path.join(DATA_DIR, 'last-results.json');
-const HISTORY = path.join(DATA_DIR, 'history.jsonl');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = openDb(path.join(DATA_DIR, 'quizzer.db'));
+const imported = history.importFiles(db, DATA_DIR);
+if (imported) console.log(`[db] read the old files: ${JSON.stringify(imported)}`);
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -133,104 +135,6 @@ app.get('/api/health/full', async (_req, res) => {
   });
 });
 
-app.get('/api/decks', async (_req, res, next) => {
-  try {
-    const decks = await anki('deckNames');
-    res.json({ decks });
-  } catch (e) { next(e); }
-});
-
-app.get('/api/decks/stats', async (_req, res, next) => {
-  try {
-    const deckNames = (await anki('deckNames')) || [];
-
-    // Read local history to attach real lastStudiedAt timestamps per deck
-    const lastByDeck = new Map();
-    try {
-      const buf = await fsp.readFile(HISTORY, 'utf8');
-      for (const line of buf.split('\n')) {
-        if (!line) continue;
-        try {
-          const entry = JSON.parse(line);
-          const rawDeck = typeof entry.deck === 'string' ? entry.deck.trim() : '';
-          if (!rawDeck || !entry.finishedAt) continue;
-          // Strip optional " (#tag)" suffix from tutor labels so deck matches
-          const baseDeck = rawDeck.replace(/\s*\(#[^)]+\)\s*$/, '').trim();
-          const prev = lastByDeck.get(baseDeck);
-          if (!prev || String(entry.finishedAt) > String(prev)) {
-            lastByDeck.set(baseDeck, entry.finishedAt);
-          }
-        } catch {
-          // ignore malformed line
-        }
-      }
-    } catch {
-      // no history file yet
-    }
-
-    // Two findCards calls per deck, one deck at a time: AnkiConnect is single-threaded
-    // with a listen backlog of about 5, so a larger burst gets connections dropped.
-    const CONCURRENCY = 1;
-    const stats = new Array(deckNames.length);
-    for (let i = 0; i < deckNames.length; i += CONCURRENCY) {
-      const slice = deckNames.slice(i, i + CONCURRENCY);
-      const batch = await Promise.all(slice.map(async (name) => {
-        const escaped = tutorLib.escapeAnkiTerm(name);
-        try {
-          const [allIds, dueIds] = await Promise.all([
-            anki('findCards', { query: `deck:"${escaped}"` }),
-            anki('findCards', { query: `deck:"${escaped}" is:due` }),
-          ]);
-          return {
-            name,
-            total: Array.isArray(allIds) ? allIds.length : 0,
-            due: Array.isArray(dueIds) ? dueIds.length : 0,
-            lastStudiedAt: lastByDeck.get(name) || null,
-          };
-        } catch (e) {
-          if (e.code === 'ANKI_UNREACHABLE') throw e;
-          return {
-            name,
-            total: 0,
-            due: 0,
-            lastStudiedAt: lastByDeck.get(name) || null,
-          };
-        }
-      }));
-      for (let j = 0; j < batch.length; j++) {
-        stats[i + j] = batch[j];
-      }
-    }
-
-    const totalCards = stats.reduce((sum, d) => sum + d.total, 0);
-    const totalDue = stats.reduce((sum, d) => sum + d.due, 0);
-    res.json({ decks: stats, totalCards, totalDue });
-  } catch (e) { next(e); }
-});
-
-app.get('/api/tags', async (req, res, next) => {
-  try {
-    const deck = typeof req.query.deck === 'string' ? req.query.deck.trim() : '';
-    if (!deck || deck === 'All') {
-      const tags = await anki('getTags');
-      return res.json({ deck: 'All', tags: (tags || []).slice().sort((a, b) => a.localeCompare(b)) });
-    }
-    const noteIds = await anki('findNotes', { query: `deck:"${tutorLib.escapeAnkiTerm(deck)}"` });
-    if (!noteIds || !noteIds.length) {
-      return res.json({ deck, tags: [] });
-    }
-    const notes = await anki('notesInfo', { notes: noteIds });
-    const tagSet = new Set();
-    for (const n of (notes || [])) {
-      for (const t of (n && n.tags ? n.tags : [])) {
-        if (t) tagSet.add(t);
-      }
-    }
-    const tags = Array.from(tagSet).sort((a, b) => a.localeCompare(b));
-    res.json({ deck, tags });
-  } catch (e) { next(e); }
-});
-
 // --- Cards and their links (local copy, see lib/cards.js) ---------------
 
 const queryText = (v) => (typeof v === 'string' && v.trim() && v.trim() !== 'All' ? v.trim() : null);
@@ -255,14 +159,6 @@ app.get('/api/cards/:id', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-// Tags with the decks they connect.
-app.get('/api/topics', async (req, res, next) => {
-  try {
-    const sync = await cardSync.ensureFresh();
-    res.json({ topics: cardStore.listTags(db, { deck: queryText(req.query.deck) }), stale: sync.stale });
-  } catch (e) { next(e); }
-});
-
 // --- Socratic Tutor proxy routes (Mission Control /api/tutor/*) --------
 
 app.get('/api/tutor/config', (_req, res) => {
@@ -271,35 +167,6 @@ app.get('/api/tutor/config', (_req, res) => {
     configured: cfg.configured,
     mcPublicUrl: cfg.publicUrl,
   });
-});
-
-app.get('/api/tutor/preview', async (req, res, next) => {
-  try {
-    const deck = typeof req.query.deck === 'string' ? req.query.deck.trim() : '';
-    const tag = typeof req.query.tag === 'string' ? req.query.tag.trim() : '';
-    const q = tutorLib.buildCardQuery({ deck, tag });
-    if (q.error) {
-      return res.json({
-        deck: deck || 'All',
-        tag: tag || null,
-        label: null,
-        cardCount: 0,
-        maxCards: tutorLib.MAX_CARDS,
-        savedSkills: [],
-        error: q.error,
-      });
-    }
-    const cardIds = await anki('findCards', { query: q.query });
-    const savedSkills = await tutorLib.loadSavedSkills(DATA_DIR, q.deckName, q.tag);
-    res.json({
-      deck: q.deckName,
-      tag: q.tag,
-      label: q.label,
-      cardCount: Array.isArray(cardIds) ? cardIds.length : 0,
-      maxCards: tutorLib.MAX_CARDS,
-      savedSkills,
-    });
-  } catch (e) { next(e); }
 });
 
 app.post('/api/tutor/sessions', async (req, res, next) => {
@@ -312,7 +179,7 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
     }
 
     const body = req.body || {};
-    const q = tutorLib.buildCardQuery({ deck: body.deck, tag: body.tag });
+    const q = tutorLib.sessionScope({ deck: body.deck, tag: body.tag });
     if (q.error) return res.status(400).json({ error: q.error });
 
     const target = Number(body.target ?? 4);
@@ -327,7 +194,7 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
     // The same choice as for going through the cards: what Anki has due, then new cards.
     const count = Math.max(1, Math.min(50, parseInt(body.count, 10) || 10));
     const rawCards = cardStore.upForReview(shuffleInPlace(inScope), count);
-    const savedSkills = await tutorLib.loadSavedSkills(DATA_DIR, q.deckName, q.tag);
+    const savedSkills = tutorLib.loadSavedSkills(db, q.deckName, q.tag);
     const fitted = tutorLib.fitCardsToContextBudget({
       deckLabel: q.label,
       target,
@@ -341,13 +208,7 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
 
     const mcRes = await tutorLib.mcRequest(cfg, '/api/tutor/sessions', {
       method: 'POST',
-      body: {
-        deck: q.label,
-        target,
-        harness,
-        skills: savedSkills,
-        cards: fitted.cards,
-      },
+      body: { deck: q.label, target, harness, skills: savedSkills, cards: fitted.cards },
       timeoutMs: 15_000,
     });
 
@@ -360,7 +221,7 @@ app.post('/api/tutor/sessions', async (req, res, next) => {
       cardsById[String(c.id)] = { id: c.id, front: c.front, back: c.back };
     }
 
-    await tutorLib.saveSessionMeta(DATA_DIR, mcRes.body.taskId, {
+    tutorLib.saveSessionMeta(db, mcRes.body.taskId, {
       taskId: mcRes.body.taskId,
       deck: q.label,
       deckName: q.deckName,
@@ -417,7 +278,7 @@ app.get('/api/tutor/:taskId/messages', async (req, res, next) => {
       return res.status(mcRes.status).json(mcRes.body);
     }
 
-    const meta = await tutorLib.getSessionMeta(DATA_DIR, taskId);
+    const meta = tutorLib.getSessionMeta(db, taskId);
     const cardsById = { ...(meta && meta.cardsById ? meta.cardsById : {}) };
 
     // When a result arrives, ensure we have front/back for every rated card (read-only lookup).
@@ -491,7 +352,7 @@ app.post('/api/tutor/:taskId/apply', async (req, res, next) => {
     const taskId = String(req.params.taskId || '').trim();
     if (!taskId) return res.status(400).json({ error: 'taskId is required.' });
 
-    const existingMeta = await tutorLib.getSessionMeta(DATA_DIR, taskId);
+    const existingMeta = tutorLib.getSessionMeta(db, taskId);
     if (existingMeta && existingMeta.applied && !existingMeta.applied.skipped) {
       return res.status(409).json({
         error: 'Anki updates for this tutoring session were already applied.',
@@ -532,7 +393,7 @@ app.post('/api/tutor/:taskId/apply', async (req, res, next) => {
       || null;
 
     if (skills.length) {
-      await tutorLib.saveSkills(DATA_DIR, deckName, tag, skills);
+      tutorLib.saveSkills(db, deckName, tag, skills);
     }
 
     const appliedRecord = {
@@ -545,7 +406,7 @@ app.post('/api/tutor/:taskId/apply', async (req, res, next) => {
       noteFailures,
     };
 
-    await tutorLib.saveSessionMeta(DATA_DIR, taskId, {
+    tutorLib.saveSessionMeta(db, taskId, {
       taskId,
       deck: deckLabel,
       deckName,
@@ -581,8 +442,7 @@ app.post('/api/tutor/:taskId/apply', async (req, res, next) => {
       results: ratings.map((r) => ({ id: r.cardId, rating: r.rating, ease: r.ease })),
     };
 
-    await fsp.writeFile(LAST_RESULTS, JSON.stringify(historyEntry, null, 2));
-    await fsp.appendFile(HISTORY, JSON.stringify(historyEntry) + '\n');
+    saveHistory(historyEntry);
 
     console.log(
       `[tutor] confirmed apply taskId=${taskId} scheduled=${scheduled} addedNotes=${addedNotes.length}` +
@@ -602,7 +462,7 @@ app.post('/api/tutor/:taskId/skip', async (req, res, next) => {
     const taskId = String(req.params.taskId || '').trim();
     if (!taskId) return res.status(400).json({ error: 'taskId is required.' });
 
-    const existingMeta = await tutorLib.getSessionMeta(DATA_DIR, taskId);
+    const existingMeta = tutorLib.getSessionMeta(db, taskId);
     const deckName = (req.body && typeof req.body.deckName === 'string' && req.body.deckName.trim())
       || (existingMeta && existingMeta.deckName)
       || 'All';
@@ -611,7 +471,7 @@ app.post('/api/tutor/:taskId/skip', async (req, res, next) => {
       || null;
     const skills = tutorLib.sanitizeSkillsForStart(req.body && req.body.skills);
     if (skills.length) {
-      await tutorLib.saveSkills(DATA_DIR, deckName, tag, skills);
+      tutorLib.saveSkills(db, deckName, tag, skills);
     }
 
     const appliedRecord = {
@@ -620,7 +480,7 @@ app.post('/api/tutor/:taskId/skip', async (req, res, next) => {
       scheduled: 0,
       addedCount: 0,
     };
-    await tutorLib.saveSessionMeta(DATA_DIR, taskId, {
+    tutorLib.saveSessionMeta(db, taskId, {
       taskId,
       applied: appliedRecord,
     });
@@ -647,9 +507,8 @@ app.post('/api/quiz', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-async function saveHistory(entry) {
-  await fsp.writeFile(LAST_RESULTS, JSON.stringify(entry, null, 2));
-  await fsp.appendFile(HISTORY, JSON.stringify(entry) + '\n');
+function saveHistory(entry) {
+  history.addEntry(db, entry);
 }
 
 app.post('/api/finish', async (req, res, next) => {
@@ -681,7 +540,7 @@ app.post('/api/finish', async (req, res, next) => {
       quiz: Array.isArray(quiz) ? quiz : null, // the cards as shown, for the history view
       results,
     };
-    await saveHistory(summary);
+    saveHistory(summary);
     res.json({ saved: true, review, summary });
   } catch (e) { next(e); }
 });
@@ -699,55 +558,31 @@ app.post('/api/reviews/:id/confirm', async (req, res, next) => {
   }
 });
 
-app.get('/api/last-results', async (_req, res) => {
-  try {
-    const buf = await fsp.readFile(LAST_RESULTS, 'utf8').catch(() => null);
-    if (!buf) return res.json({ exists: false });
-    res.type('application/json').send(buf);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+app.get('/api/last-results', (_req, res) => res.json(history.lastEntry(db) || { exists: false }));
+
+app.get('/api/history', (_req, res) => {
+  const entries = history.listEntries(db);
+  res.json({ count: entries.length, history: entries });
 });
 
-app.get('/api/history', async (_req, res) => {
-  try {
-    const buf = await fsp.readFile(HISTORY, 'utf8').catch(() => '');
-    const lines = buf.split('\n').filter(Boolean);
-    const entries = lines.map((l) => JSON.parse(l));
-    // List view: drop the heavy `quiz` payload and `results` to keep the
-    // response small. Detail view re-fetches by index.
-    const summary = entries.map((e, i) => ({
-      index: i,
-      finishedAt: e.finishedAt,
-      deck: e.deck,
-      mode: e.mode,
-      sessionType: e.sessionType || 'daily',
-      hasGoal: typeof e.goal === 'string' && e.goal.length > 0,
-      hasNotes: typeof e.notes === 'string' && e.notes.length > 0,
-      requested: e.requested,
-      answered: e.answered,
-      score: e.score,
-      byRating: e.byRating,
-      hasQuiz: !!e.quiz,
-    }));
-    res.json({ count: entries.length, history: summary });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+// One entry with its questions and answers.
+app.get('/api/history/:index', (req, res) => {
+  const entry = history.getEntry(db, Number(req.params.index) || 0);
+  if (!entry) return res.status(404).json({ error: 'No such entry in the history.' });
+  res.json(entry);
 });
 
-// GET /api/history/:index — full quiz payload for one past session, including
-// the original questions, options, cluster background, and Tom's picks.
-app.get('/api/history/:index', async (req, res) => {
+// The whole database as it is now, for a backup on another machine (scripts/pull-backup.sh).
+app.get('/api/backup', (_req, res, next) => {
+  const file = path.join(os.tmpdir(), `quizzer-${crypto.randomUUID()}.db`);
+  const done = (e) => {
+    fs.rm(file, { force: true }, () => {});
+    if (e && !res.headersSent) next(e);
+  };
   try {
-    const idx = parseInt(req.params.index, 10);
-    if (!Number.isFinite(idx) || idx < 0) {
-      return res.status(400).json({ error: 'index must be a non-negative integer' });
-    }
-    const buf = await fsp.readFile(HISTORY, 'utf8').catch(() => '');
-    const lines = buf.split('\n').filter(Boolean);
-    if (idx >= lines.length) {
-      return res.status(404).json({ error: `no history entry at index ${idx} (have ${lines.length})` });
-    }
-    const entry = JSON.parse(lines[idx]);
-    res.json({ index: idx, ...entry });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+    copyTo(db, file);
+    res.download(file, 'quizzer.db', done);
+  } catch (e) { done(e); }
 });
 
 // Error handler
@@ -759,6 +594,7 @@ app.use((err, _req, res, _next) => {
 });
 
 if (require.main === module) {
+  startBackups(db, path.join(DATA_DIR, 'backups'));
   app.listen(PORT, '0.0.0.0', () => {
     const tutorCfg = tutorLib.getTutorConfig();
     console.log(
