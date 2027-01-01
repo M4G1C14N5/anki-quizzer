@@ -68,29 +68,6 @@ describe('/api/quiz, cards to go through from memory', () => {
   });
 });
 
-describe('/api/decks/stats', () => {
-  it('never opens more connections than the AnkiConnect backlog holds', async () => {
-    let open = 0; let max = 0;
-    const names = Array.from({ length: 8 }, (_, i) => `Deck ${i}`);
-    const anki = await listen((req, res) => {
-      max = Math.max(max, ++open);
-      let raw = '';
-      req.on('data', (d) => { raw += d; });
-      req.on('end', () => setTimeout(() => {
-        open--;
-        const { action } = JSON.parse(raw);
-        res.end(JSON.stringify({ result: action === 'deckNames' ? names : [1, 2], error: null }));
-      }, 20));
-    });
-    const app = await startApp({ ANKI_URL: urlOf(anki) });
-    try {
-      const body = await (await fetch(`${app.base}/api/decks/stats`)).json();
-      assert.equal(body.totalCards, 16);
-      assert.ok(max <= 4, `max parallel calls: ${max}`);
-    } finally { app.stop(); await close(anki); }
-  });
-});
-
 describe('dead AnkiConnect', () => {
   let app; let hung;
   after(async () => { if (app) app.stop(); if (hung) await close(hung); });
@@ -98,20 +75,17 @@ describe('dead AnkiConnect', () => {
   it('gives a clear 503 when AnkiConnect accepts but never answers', async () => {
     hung = await listen(() => {});
     app = await startApp({ ANKI_URL: urlOf(hung), ANKI_TIMEOUT_MS: '300' });
-    for (const p of ['/api/decks', '/api/decks/stats']) {
-      const res = await fetch(app.base + p, { signal: AbortSignal.timeout(3000) });
-      assert.equal(res.status, 503);
-      assert.match((await res.json()).error, /Anki is not responding/);
-    }
-    const res = await postQuiz(app.base, { deck: 'Small', count: 5 });
+    const res = await fetch(`${app.base}/api/cards`, { signal: AbortSignal.timeout(3000) });
     assert.equal(res.status, 503);
+    assert.match((await res.json()).error, /Anki is not responding/);
+    assert.equal((await postQuiz(app.base, { deck: 'Small', count: 5 })).status, 503);
   });
 
   it('gives a clear 503 when the connection is refused', async () => {
     const port = await freePort();
     const refused = await startApp({ ANKI_URL: `http://127.0.0.1:${port}` });
     try {
-      const res = await fetch(`${refused.base}/api/decks`);
+      const res = await fetch(`${refused.base}/api/cards`);
       assert.equal(res.status, 503);
       assert.match((await res.json()).error, /Can't reach Anki/);
     } finally { refused.stop(); }

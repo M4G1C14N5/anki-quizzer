@@ -50,7 +50,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const deckLabel = (name) => name.replaceAll('::', ' / ');
 
 function modeLabel(entry) {
-  if (entry.sessionType === 'cluster' || entry.sessionType === 'notes') return 'Quiz from notes';
+  if (entry.sessionType === 'notes') return 'Quiz from notes';
   return { mixed: 'Quiz', mc: 'Quiz', tutor: 'With Socrates' }[entry.mode] || 'Cards';
 }
 
@@ -550,9 +550,6 @@ function renderHistoryDetail(entry) {
   const section = (title, text) => { if (text) about.push(h('h2', {}, title), h('p', { className: 'pre-line' }, text)); };
   section('What Socrates said', entry.tutorSummary);
   section('What you knew', (entry.skills || []).map((s) => `${s.name}: ${s.level} of 5`).join('\n'));
-  const cluster = (entry.quiz || []).find((q) => q.cluster)?.cluster || {};
-  section('Background', cluster.background);
-  section('Intuition', cluster.intuition);
   $('history-about').replaceChildren(...about);
   showPastTalk(entry);
 
@@ -580,7 +577,7 @@ async function showPastTalk(entry) {
   }
 }
 
-const canRepeat = (entry) => entry.mode !== 'tutor' && entry.sessionType !== 'cluster';
+const canRepeat = (entry) => entry.mode !== 'tutor';
 
 $('history-retake-btn').addEventListener('click', () => {
   const e = openEntry;
