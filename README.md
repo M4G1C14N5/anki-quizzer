@@ -1,8 +1,19 @@
-# 🃏 Anki Quizzer
+<div align="center">
 
-A self-hosted quiz web app for Anki flashcards. Pick a deck, answer questions in **Recall** or **Multiple Choice** mode, and have results automatically fed back into Anki's spaced-repetition scheduler.
+<img src="docs/images/logo.png" alt="Quizzer" width="124" />
 
-Deploy anywhere with Docker.
+# Quizzer
+
+**A self-hosted study app for your Anki flashcards.**
+Pick a deck or a topic, then take a mixed quiz, go through the cards from memory, or learn live with Socrates.
+
+[![Tests](https://github.com/M4G1C14N5/anki-quizzer/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/M4G1C14N5/anki-quizzer/actions/workflows/test.yml)
+
+</div>
+
+![The Study page: decks with the number of due cards, topics, how many questions and which kinds, and the buttons Quiz me, Go through the cards and Learn with Socrates](docs/images/study.webp)
+
+Ratings go back to Anki as real reviews, and only after you confirm them. Deploy it anywhere with Docker.
 
 > Inspired by Geoffrey Litt — [Understanding is the new bottleneck](https://www.geoffreylitt.com/2026/07/02/understanding-is-the-new-bottleneck).
 
@@ -18,7 +29,19 @@ Deploy anywhere with Docker.
 - **Deck picker** — fetches live deck list from Anki
 - **History** — every session, with its questions and your answers
 - **Hotkeys** — Space to reveal and 1–4 to rate; A–D, T or F to answer, Enter for the next question
-- **Single binary deploy** — one Dockerfile, no build step for the frontend
+- **Simple deploy** — one Dockerfile, no build step for the frontend
+
+## Screenshots
+
+![A multiple choice question answered correctly, with what each wrong answer belongs to](docs/images/quiz.webp)
+
+<sub>A quiz question. It comes from another deck that shares a topic, and the wrong answers say what they belong to.</sub>
+
+![A chat with Socrates about firewall rules, with a skill map above it and the quick commands Hint, Easier, Harder, Tell me, Code and Finish](docs/images/socrates.webp)
+
+<sub>A session with Socrates. The skill map on top fills in as you answer.</sub>
+
+<sub>The screenshots use sample cards and a sample conversation.</sub>
 
 ---
 
@@ -27,7 +50,7 @@ Deploy anywhere with Docker.
 ### Prerequisites
 
 - Anki running with [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on installed
-- Node.js 18+ (local dev) **or** Docker (production)
+- Node.js 24+ (local dev) **or** Docker (production)
 
 ### Local Development
 
