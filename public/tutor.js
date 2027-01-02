@@ -254,7 +254,9 @@
 
     ui.showStartError('');
     const btn = $('start-tutor-btn');
+    const prev = btn.textContent;
     btn.disabled = true;
+    btn.textContent = 'Starting...';
 
     try {
       const res = await fetch('/api/tutor/sessions', {
@@ -295,6 +297,7 @@
     } catch (e) {
       ui.showStartError(e.message);
     } finally {
+      btn.textContent = prev;
       updateStartButton();
     }
   }
@@ -1073,6 +1076,14 @@
     });
   }
 
+  $('tutor-ratings-list').addEventListener('click', (e) => {
+    if (e.target.closest('input, select, details, summary, a, button, label')) return;
+    const row = e.target.closest('.tutor-review-item');
+    const cb = row?.querySelector('.rating-include');
+    if (!cb || cb.disabled) return;
+    cb.checked = !cb.checked;
+    updateConfirmButtonLabel();
+  });
   $('tutor-ratings-list').addEventListener('change', updateConfirmButtonLabel);
   $('tutor-newcards-list').addEventListener('change', updateConfirmButtonLabel);
 
