@@ -139,7 +139,8 @@ test('stopping cards early shows the review, and it can be declined', async ({ p
   await page.goto(app.base);
   await deck(page, 'Git').click();
   await page.locator('#start-btn').click();
-  await page.locator('#show-answer').click();
+  await page.locator('#card-front').click();
+  await expect(page.locator('#card-back')).toBeVisible();
   await shot(page, info, 'card');
   await page.locator('.rate-btn[data-rating="hard"]').click();
   await page.locator('#end-quiz').click();

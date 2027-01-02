@@ -118,6 +118,7 @@ function showStartError(message) {
 
 async function refreshHealth() {
   const set = (cls, text) => { $('status-dot').className = `dot ${cls}`; $('status-text').textContent = text; };
+  set('checking', 'Checking Anki');
   try {
     set(...((await api('/api/health/full')).ok ? ['ok', 'Anki connected'] : ['bad', "Can't reach Anki"]));
   } catch {
@@ -276,7 +277,10 @@ document.addEventListener('scopechange', updateOptions);
 // --- Cards from memory ---------------------------------------------------
 
 async function startCards(scope = { deck: state.deck, topic: state.topic, count: count() }) {
-  $('start-btn').disabled = true;
+  const btn = $('start-btn');
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Loading...';
   showStartError('');
   try {
     const data = await post('/api/quiz', { deck: scope.deck, tag: scope.topic, count: scope.count });
@@ -287,14 +291,18 @@ async function startCards(scope = { deck: state.deck, topic: state.topic, count:
   } catch (e) {
     showScreen('setup');
     showStartError(e.message);
+  } finally {
+    btn.textContent = prev;
   }
   updateOptions();
 }
 
 function renderCard() {
   const c = state.cards[state.idx];
+  const pct = Math.round((state.idx / state.cards.length) * 100);
   $('fc-count').textContent = `Card ${state.idx + 1} of ${state.cards.length}`;
-  $('fc-progress').style.width = `${(state.idx / state.cards.length) * 100}%`;
+  $('fc-progress').style.width = `${pct}%`;
+  $('fc-progress').parentElement.setAttribute('aria-valuenow', String(pct));
   $('deck-label').textContent = deckLabel(c.deckName);
   $('card-front').replaceChildren(...renderCardText(c.front || '(empty)'));
   $('card-back').replaceChildren(...renderCardText(c.back || '(empty)'));
@@ -303,6 +311,7 @@ function renderCard() {
 
 function setRevealed(on) {
   state.revealed = on;
+  $('card-front').dataset.tap = on ? '' : 'reveal';
   $('card-back-wrap').classList.toggle('hidden', !on);
   $('quiz-actions').classList.toggle('hidden', on);
   $('rate-actions').classList.toggle('hidden', !on);
@@ -338,6 +347,11 @@ function finishCards() {
 
 $('start-btn').addEventListener('click', () => startCards());
 $('show-answer').addEventListener('click', () => setRevealed(true));
+$('card-front').addEventListener('click', (e) => {
+  const sel = window.getSelection();
+  if (state.revealed || (sel?.toString() && e.currentTarget.contains(sel.anchorNode))) return;
+  setRevealed(true);
+});
 $('end-quiz').addEventListener('click', finishCards);
 for (const b of document.querySelectorAll('.rate-btn')) b.addEventListener('click', () => rate(b.dataset.rating));
 

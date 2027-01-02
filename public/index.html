@@ -120,18 +120,18 @@
       <span id="fc-count"></span>
       <button type="button" id="end-quiz" class="link">Stop</button>
     </div>
-    <div class="progress"><div id="fc-progress"></div></div>
+    <div class="progress" role="progressbar" aria-label="Cards reviewed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="fc-progress"></div></div>
     <p class="from" id="deck-label"></p>
-    <div class="prompt" id="card-front"></div>
+    <div class="prompt card-front" id="card-front"></div>
     <div class="reveal hidden" id="card-back-wrap"><div class="answer" id="card-back"></div></div>
     <div id="quiz-actions"><button id="show-answer" class="btn btn-main" type="button">Show the answer</button></div>
     <div id="rate-actions" class="hidden">
       <p class="muted" id="rate-title">How well did you know it?</p>
       <div class="ratings" role="group" aria-labelledby="rate-title">
-        <button type="button" class="rate-btn again" data-rating="again">Again</button>
-        <button type="button" class="rate-btn hard" data-rating="hard">Hard</button>
-        <button type="button" class="rate-btn good" data-rating="good">Good</button>
-        <button type="button" class="rate-btn easy" data-rating="easy">Easy</button>
+        <button type="button" class="rate-btn again" data-rating="again">Again <kbd class="key-hint">1</kbd></button>
+        <button type="button" class="rate-btn hard" data-rating="hard">Hard <kbd class="key-hint">2</kbd></button>
+        <button type="button" class="rate-btn good" data-rating="good">Good <kbd class="key-hint">3</kbd></button>
+        <button type="button" class="rate-btn easy" data-rating="easy">Easy <kbd class="key-hint">4</kbd></button>
       </div>
     </div>
     <p class="keys">Space shows the answer, 1 to 4 rates it, Esc stops.</p>

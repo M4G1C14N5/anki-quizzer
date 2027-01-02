@@ -37,7 +37,14 @@
       try {
         const { otherDecks } = await api(`/api/cards/${card.id}`);
         links.replaceChildren(otherDecks.length
-          ? h('ul', {}, ...otherDecks.map((l) => h('li', {}, h('strong', {}, `${deckLabel(l.deck)}: `), l.front, ` (${l.shared.join(', ')})`)))
+          ? h('ul', {}, ...otherDecks.map((l) => {
+            const jump = h('button', { type: 'button', className: 'link-jump' }, h('span', {}, h('strong', {}, `${deckLabel(l.deck)}: `), l.front, ` (${l.shared.join(', ')})`));
+            jump.addEventListener('click', () => {
+              selectScope({ deck: l.deck, topic: '' });
+              $('subject-title').scrollIntoView({ block: 'start', behavior: 'smooth' });
+            });
+            return h('li', {}, jump);
+          }))
           : h('p', {}, 'Not linked to cards in other decks.'));
       } catch (e) {
         links.textContent = `Could not load the links: ${e.message}`;

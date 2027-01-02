@@ -32,6 +32,10 @@
   async function start(scope) {
     if (busy) return;
     busy = true;
+    const btn = $('quiz-start-btn');
+    const prev = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Starting...';
     ui.showStartError('');
     try {
       open(await post('/api/quizzes', scope));
@@ -41,6 +45,8 @@
       ui.showStartError(e.message);
     } finally {
       busy = false;
+      btn.textContent = prev;
+      btn.disabled = !ui.chosenTypes().length;
     }
   }
 
